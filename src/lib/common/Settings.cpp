@@ -179,7 +179,11 @@ void Settings::migrateLegacyFileNames()
 void Settings::cleanSettings()
 {
   const QStringList keys = m_settings->allKeys();
+  const bool portable = isPortableMode();
   for (const QString &key : keys) {
+    // Portable installations keep state here too. A valid QRect has no string representation.
+    if (portable && m_stateKeys.contains(key))
+      continue;
     if (m_oldServerConfigKeys.contains(key))
       m_settings->remove(key);
     if (key.startsWith(QStringLiteral("internalConfig")))

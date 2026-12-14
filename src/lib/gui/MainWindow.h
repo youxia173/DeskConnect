@@ -15,6 +15,7 @@
 #include <QRegularExpression>
 #include <QStringList>
 #include <QSystemTrayIcon>
+#include <QTimer>
 #include <QUrl>
 
 #include "VersionChecker.h"
@@ -135,6 +136,9 @@ private:
   void handlePeerFingerprint(const QString &fingerprint);
   void handleMissingKeyboardLayouts(const QString &layouts);
   void closeEvent(QCloseEvent *event) override;
+  void resizeEvent(QResizeEvent *event) override;
+  void moveEvent(QMoveEvent *event) override;
+  void saveWindowGeometry();
   bool maybeHideToTray();
   void secureSocket(bool secureSocket);
   void connectSlots();
@@ -224,7 +228,7 @@ private:
   QSet<QString> m_ignoredClients;
   bool m_newClientPromptShowing = false;
   bool m_serverConfigDialogVisible = false;
-  QSize m_expandedSize = QSize();
+  QTimer m_geometryTimer;
   QStringList m_checkedClients;
   QStringList m_checkedServers;
   QSystemTrayIcon *m_trayIcon = nullptr;

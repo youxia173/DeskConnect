@@ -200,6 +200,9 @@ MainWindow::MainWindow()
   m_statusBar->setSecurityIcon(TlsUtility::isEnabled());
   refreshConsole();
   restoreWindow();
+  m_geometryTimer.setSingleShot(true);
+  m_geometryTimer.setInterval(350);
+  connect(&m_geometryTimer, &QTimer::timeout, this, &MainWindow::saveWindowGeometry);
 
 #ifdef Q_OS_MACOS
   // Route native quits (Cmd+Q / Apple menu Quit / Dock "Quit") to the usual close-to-tray decision instead.
@@ -222,27 +225,41 @@ MainWindow::~MainWindow()
 
 void MainWindow::restoreWindow()
 {
-  auto windowGeometry = Settings::value(Settings::Gui::WindowGeometry).toRect();
-  const auto totalGeometry = QGuiApplication::primaryScreen()->availableGeometry();
-  if (!windowGeometry.isValid()) {
+  const auto saved = Settings::value(Settings::Gui::WindowGeometry).toRect();
+  if (!saved.isValid()) {
     adjustSize();
-    windowGeometry = geometry();
-  } else {
-    setGeometry(windowGeometry);
+    return;
   }
-  m_expandedSize = geometry().size();
+  auto *target = QGuiApplication::screenAt(saved.center());
+  const QRect work = (target ? target : QGuiApplication::primaryScreen())->availableGeometry();
+  QRect restored(saved.topLeft(), saved.size().boundedTo(work.size()));
+  if (!work.contains(restored))
+    restored.moveCenter(work.center());
+  setGeometry(restored);
+}
 
-  if (!totalGeometry.contains(windowGeometry)) {
-    QRect screenGeometry = QGuiApplication::primaryScreen()->geometry();
-    move(screenGeometry.center() - rect().center());
-  }
+void MainWindow::resizeEvent(QResizeEvent *event)
+{
+  QMainWindow::resizeEvent(event);
+  if (isVisible() && windowState() == Qt::WindowNoState)
+    m_geometryTimer.start();
+}
 
-  if (!Settings::value(Settings::Gui::LogExpanded).toBool()) {
-    // Do not use setFixedSize(): on GNOME/Wayland it can make the window immovable.
-    setMinimumSize(sizeHint());
-    setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-    adjustSize();
-  }
+void MainWindow::moveEvent(QMoveEvent *event)
+{
+  QMainWindow::moveEvent(event);
+  if (isVisible() && windowState() == Qt::WindowNoState)
+    m_geometryTimer.start();
+}
+
+void MainWindow::saveWindowGeometry()
+{
+  m_geometryTimer.stop();
+  if (!m_saveOnExit || !isVisible())
+    return;
+  const QRect bounds = normalGeometry();
+  if (bounds.isValid())
+    Settings::setValue(Settings::Gui::WindowGeometry, bounds);
 }
 
 void MainWindow::setupControls()
@@ -457,27 +474,7 @@ void MainWindow::toggleLogVisible(bool visible)
     return;
   }
 
-  // Clear any previous size lock so Wayland compositors still allow dragging.
-  setMinimumSize(0, 0);
-  setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
   Settings::setValue(Settings::Gui::LogExpanded, visible);
-  if (visible) {
-    if (m_logDock->isFloating()) {
-      adjustSize();
-    } else {
-      QTimer::singleShot(15, this, [&] { resize(m_expandedSize); });
-    }
-  } else {
-    if (!m_logDock->isFloating()) {
-      m_expandedSize = geometry().size();
-    }
-    m_logDock->hide();
-    if (!m_logDock->isFloating()) {
-      adjustSize();
-    }
-    setMinimumSize(sizeHint());
-  }
-  Settings::setValue(Settings::Gui::WindowGeometry, geometry());
 }
 
 void MainWindow::settingsChanged(const QString &key)
@@ -1160,7 +1157,6 @@ bool MainWindow::maybeHideToTray()
     messages::showCloseReminder(this);
     Settings::setValue(Settings::Gui::CloseReminder, false);
   }
-  Settings::setValue(Settings::Gui::WindowGeometry, geometry());
   qApp->setQuitOnLastWindowClosed(false);
   qDebug() << "hiding to tray";
   setTrayIcon();
@@ -1179,7 +1175,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
   }
 
   if (m_saveOnExit) {
-    Settings::setValue(Settings::Gui::WindowGeometry, geometry());
+    saveWindowGeometry();
     // Once the user has started the core, keep auto-reconnect on next launch.
     // Do not clear the preference just because they quit while stopped.
     if (m_coreProcess.isStarted()) {
@@ -1310,6 +1306,7 @@ void MainWindow::updateFingerprintButton()
 
 void MainWindow::hide()
 {
+  saveWindowGeometry();
 #ifdef Q_OS_MACOS
   macOSNativeHide();
 #else
@@ -1433,17 +1430,16 @@ void MainWindow::updateScreenName()
 
 void MainWindow::showAndActivate()
 {
-  const auto wasVisible = isVisible();
 #ifdef Q_OS_MACOS
   forceAppActive();
 #endif
-  showNormal();
+  if (isMinimized())
+    setWindowState(windowState() & ~Qt::WindowMinimized);
+  show();
   raise();
   activateWindow();
   m_actionRestore->setVisible(false);
   m_actionMinimize->setVisible(true);
-  if (!wasVisible)
-    restoreWindow();
   refreshHostnameForCurrentWifi();
 }
 
