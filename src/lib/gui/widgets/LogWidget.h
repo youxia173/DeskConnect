@@ -7,6 +7,8 @@
 #pragma once
 
 #include <QObject>
+#include <QStringList>
+#include <QTimer>
 #include <QWidget>
 
 class QPlainTextEdit;
@@ -22,6 +24,13 @@ public:
   void findPrevious(const QString &text);
   void scrollToBottom() const;
 
+protected:
+  void showEvent(QShowEvent *event) override;
+
 private:
+  void flushPending();
+  QTimer m_flushTimer;
+  QStringList m_pending;
+  mutable bool m_scrollPending = false;
   QPlainTextEdit *m_textLog = nullptr;
 };

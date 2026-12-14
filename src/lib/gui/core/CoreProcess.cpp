@@ -29,7 +29,33 @@
 #include <QTemporaryFile>
 #include <QTextStream>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <memory>
+#endif
+
 namespace deskflow::gui {
+
+#ifdef Q_OS_WIN
+// Only the GUI owns this unnamed, non-inheritable job. Windows closes its
+// handle even when the GUI crashes. Helpers launched by the core stay independent.
+static bool bindDesktopCore(QProcess *process)
+{
+  using Handle = std::unique_ptr<void, decltype(&CloseHandle)>;
+  Handle job(CreateJobObjectW(nullptr, nullptr), CloseHandle);
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+  limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+  if (!job || !SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
+    return false;
+
+  Handle child(OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, DWORD(process->processId())), CloseHandle);
+  if (!child || !AssignProcessToJobObject(job.get(), child.get()))
+    return false;
+
+  QObject::connect(process, &QProcess::finished, process, [job = std::move(job)]() mutable { job.reset(); });
+  return true;
+}
+#endif
 
 const int kRetryDelay = 1000;
 const auto kLineSplitRegex = QRegularExpression("\r|\n|\r\n");
@@ -248,6 +274,14 @@ void CoreProcess::startForegroundProcess(const QStringList &args)
   m_process->start(m_appPath, args);
 
   if (m_process->waitForStarted()) {
+#ifdef Q_OS_WIN
+    if (!bindDesktopCore(m_process)) {
+      qWarning() << "Cannot bind desktop core to GUI lifetime, Windows error:" << GetLastError();
+      m_process->kill();
+      Q_EMIT error(Error::StartFailed);
+      return;
+    }
+#endif
     setProcessState(Started);
   } else {
     m_bluetoothTransport.stop();

@@ -9,6 +9,7 @@
 #include <gui/Logger.h>
 #include <gui/StyleUtils.h>
 
+#include <QFontDatabase>
 #include <QPlainTextEdit>
 #include <QScrollBar>
 #include <QVBoxLayout>
@@ -18,7 +19,13 @@ LogWidget::LogWidget(QWidget *parent) : QWidget{parent}, m_textLog{new QPlainTex
   m_textLog->setReadOnly(true);
   m_textLog->setMaximumBlockCount(10000);
   m_textLog->setLineWrapMode(QPlainTextEdit::NoWrap);
-  m_textLog->setFont(fixedFont());
+  auto font = fixedFont();
+#ifdef Q_OS_WIN
+  // Avoid the Qt 6.8 HarfBuzz shaping path for ordinary log text.
+  font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+  font.setStyleStrategy(QFont::PreferNoShaping);
+#endif
+  m_textLog->setFont(font);
 
   auto layout = new QVBoxLayout;
   layout->setContentsMargins(0, 0, 0, 0);
@@ -26,14 +33,52 @@ LogWidget::LogWidget(QWidget *parent) : QWidget{parent}, m_textLog{new QPlainTex
 
   setLayout(layout);
 
-  connect(
-      deskflow::gui::Logger::instance(), &deskflow::gui::Logger::newLine, m_textLog, &QPlainTextEdit::appendPlainText
-  );
+  m_flushTimer.setSingleShot(true);
+  m_flushTimer.setInterval(75);
+  connect(&m_flushTimer, &QTimer::timeout, this, &LogWidget::flushPending);
+  connect(deskflow::gui::Logger::instance(), &deskflow::gui::Logger::newLine, this, &LogWidget::appendLine,
+          Qt::QueuedConnection);
 }
 
 void LogWidget::appendLine(const QString &msg)
 {
-  m_textLog->appendPlainText(msg);
+  // Keep the disk log intact. Never lay out text for a hidden dock.
+  constexpr int maxLine = 4096;
+  QString line = msg.left(maxLine);
+  if (msg.size() > maxLine) {
+    if (line.back().isHighSurrogate())
+      line.chop(1);
+    line += QStringLiteral("…");
+  }
+  line.replace(QChar::Null, QChar::ReplacementCharacter);
+  m_pending.append(line);
+  if (m_pending.size() > 10000)
+    m_pending.removeFirst();
+  if (isVisible() && !m_flushTimer.isActive())
+    m_flushTimer.start();
+}
+
+void LogWidget::showEvent(QShowEvent *event)
+{
+  QWidget::showEvent(event);
+  if (!m_pending.isEmpty())
+    m_flushTimer.start();
+}
+
+void LogWidget::flushPending()
+{
+  if (!isVisible() || m_pending.isEmpty())
+    return;
+  const auto count = qMin<qsizetype>(128, m_pending.size());
+  const auto text = m_pending.mid(0, count).join(QLatin1Char('\n'));
+  m_pending.remove(0, count);
+  if (!m_pending.isEmpty())
+    m_flushTimer.start();
+  m_textLog->appendPlainText(text);
+  if (m_scrollPending) {
+    m_scrollPending = false;
+    scrollToBottom();
+  }
 }
 
 void LogWidget::findNext(const QString &text)
@@ -60,6 +105,10 @@ void LogWidget::findPrevious(const QString &text)
 
 void LogWidget::scrollToBottom() const
 {
+  if (!m_pending.isEmpty()) {
+    m_scrollPending = true;
+    return;
+  }
   auto sb = m_textLog->verticalScrollBar();
   sb->setValue(sb->maximum());
 }

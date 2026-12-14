@@ -59,6 +59,7 @@
 #include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QNetworkInterface>
+#include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
@@ -1553,8 +1554,9 @@ void MainWindow::onDuplicateInstanceConnected()
     return;
   }
 
-  connect(socket, &QLocalSocket::readyRead, this, [this, socket]() {
-    while (socket->canReadLine()) {
+  // A file picker or message box may run a nested event loop after the sender exits.
+  connect(socket, &QLocalSocket::readyRead, this, [this, socket = QPointer<QLocalSocket>(socket)]() {
+    while (socket && socket->canReadLine()) {
       const QString line = QString::fromUtf8(socket->readLine()).trimmed();
       if (line.startsWith(QLatin1String("SENDFILE|"))) {
         const QString path = line.mid(9);
@@ -1569,7 +1571,7 @@ void MainWindow::onDuplicateInstanceConnected()
   connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
 
   // Legacy clients only connect without writing - still raise the window.
-  QTimer::singleShot(200, this, [this, socket]() {
+  QTimer::singleShot(200, this, [this, socket = QPointer<QLocalSocket>(socket)]() {
     if (socket && socket->state() == QLocalSocket::ConnectedState && !socket->bytesAvailable()) {
       showAndActivate();
     }
