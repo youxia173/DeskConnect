@@ -138,6 +138,10 @@ int main(int argc, char **argv)
       ipcServer, &deskflow::core::ipc::CoreIpcServer::fileTransferFullSpeedRequested, coreApp,
       [coreApp]() { coreApp->queueFileTransferFullSpeed(); }, Qt::DirectConnection
   );
+  QObject::connect(
+      ipcServer, &deskflow::core::ipc::CoreIpcServer::peerFilePort, coreApp, &App::queuePeerFilePort,
+      Qt::DirectConnection
+  );
   ipcServer->listen();
 
   QThread coreThread;

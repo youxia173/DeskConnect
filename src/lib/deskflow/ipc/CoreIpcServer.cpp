@@ -39,6 +39,13 @@ void CoreIpcServer::processCommand(QLocalSocket *clientSocket, const QString &co
     Q_EMIT stopProcessRequested();
     return;
   }
+  if (command == "peerPort") {
+    bool ok = false;
+    int port = parts.value(1).toInt(&ok);
+    if (ok && (port == -1 || port == 0 || (port >= 1024 && port <= 65535)))
+      Q_EMIT peerFilePort(port);
+    return;
+  }
   if (command == QStringLiteral("sendFiles")) {
     const QString manifestPath = parts.mid(1).join(QLatin1Char('='));
     if (manifestPath.isEmpty()) {

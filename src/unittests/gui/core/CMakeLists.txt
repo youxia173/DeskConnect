@@ -22,3 +22,11 @@ create_test(
   SOURCE NetworkMonitorTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/gui"
 )
+
+create_test(
+  NAME PeerFilesTests
+  DEPENDS gui
+  SOURCE PeerFilesTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/gui"
+)
+set_tests_properties(PeerFilesTests PROPERTIES TIMEOUT 90)

@@ -45,6 +45,9 @@ add_library(${target} STATIC
   FileTail.h
   Logger.cpp
   Logger.h
+  peer/PeerFiles.cpp
+  peer/PeerFiles.h
+  MultiConsole.cpp
   MainWindow.cpp
   MainWindow.h
   MainWindow.ui

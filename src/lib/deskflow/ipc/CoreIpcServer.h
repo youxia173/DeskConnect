@@ -26,6 +26,7 @@ public:
   static CoreIpcServer &instance();
 
 Q_SIGNALS:
+  void peerFilePort(int port);
   void sendFilesRequested(const QString &peer, const QStringList &paths);
   void cancelFileTransferRequested();
   void fileTransferFullSpeedRequested();

@@ -1704,6 +1704,10 @@ You may need to restart the connection if it was blocked before.</source>
         <translation>深色</translation>
     </message>
     <message>
+        <source>Neon</source>
+        <translation>霓虹</translation>
+    </message>
+    <message>
         <source>Cyber</source>
         <translation type="vanished">赛博色</translation>
     </message>

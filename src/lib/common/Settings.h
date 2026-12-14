@@ -106,7 +106,7 @@ public:
     inline static const auto ShownServerFirstStartMessage = QStringLiteral("gui/shownServerFirstStartMessage");
     inline static const auto ShowVersionInTitle = QStringLiteral("gui/showVersionInTitle");
     inline static const auto IgnoreMissingKeyboardLayouts = QStringLiteral("gui/ignoreMissingKeyboardLayouts");
-    //! UI theme: "light" or "dark"
+    //! UI theme: "neon" (default), "light" or "dark"
     inline static const auto Theme = QStringLiteral("gui/theme");
     //! Windows Explorer: add "Send with DeskConnect" for files.
     inline static const auto ShellSendMenu = QStringLiteral("gui/shellSendMenu");

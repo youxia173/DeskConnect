@@ -53,6 +53,7 @@ void SettingsTests::tlsTrustedClientsDb()
 
 void SettingsTests::checkValidSettings()
 {
+  QCOMPARE(Settings::defaultValue(Settings::Gui::Theme).toString(), QStringLiteral("neon"));
   QSignalSpy spy(Settings::instance(), &Settings::settingsChanged);
   QVERIFY(spy.isValid());
 

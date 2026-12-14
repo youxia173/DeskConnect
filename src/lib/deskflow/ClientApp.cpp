@@ -325,6 +325,10 @@ int ClientApp::mainLoop()
   // start client, etc
   startNode();
 
+  getEvents()->addHandler(EventTypes::AppPeerFilePort, getEvents()->getSystemTarget(), [this](const auto &event) {
+    if (m_client)
+      m_client->registerPeerFiles(static_cast<const PeerFilePortInfo *>(event.getDataObject())->port);
+  });
   getEvents()->addHandler(EventTypes::AppSendFiles, getEvents()->getSystemTarget(), [this](const auto &e) {
     const auto *info = static_cast<const SendFilesInfo *>(e.getDataObject());
     if (info != nullptr) {
@@ -346,6 +350,7 @@ int ClientApp::mainLoop()
 
   // close down
   LOG_DEBUG("stopping client");
+  getEvents()->removeHandler(EventTypes::AppPeerFilePort, getEvents()->getSystemTarget());
   getEvents()->removeHandler(EventTypes::AppSendFiles, getEvents()->getSystemTarget());
   getEvents()->removeHandler(EventTypes::AppCancelFileTransfer, getEvents()->getSystemTarget());
   getEvents()->removeHandler(EventTypes::AppFileTransferFullSpeed, getEvents()->getSystemTarget());

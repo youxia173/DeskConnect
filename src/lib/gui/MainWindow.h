@@ -29,6 +29,11 @@
 #include "gui/OSXHelpers.h"
 #endif
 
+class PeerFiles;
+class QComboBox;
+class QLabel;
+class QPushButton;
+class QGridLayout;
 class QAction;
 class QMenu;
 class QLocalServer;
@@ -140,6 +145,16 @@ private:
   void showConfigureServer(const QString &message);
   void showConfigureClient();
   void restoreWindow();
+  void setupConsole();
+  void refreshConsole();
+  void requestPeerListener(const QString &address);
+  PeerFiles *m_peerFiles = nullptr;
+  QLabel *m_overview = nullptr, *m_peerStatus = nullptr;
+  QGridLayout *m_deviceGrid = nullptr;
+  QPushButton *m_layoutEdit = nullptr;
+  QComboBox *m_recipient = nullptr;
+  QPushButton *m_sendButton = nullptr, *m_cancelPeer = nullptr;
+  QString m_focus;
   void setupControls();
   void showFirstConnectedMessage();
   void updateStatus();

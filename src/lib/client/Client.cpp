@@ -252,6 +252,12 @@ bool Client::leave()
   return true;
 }
 
+void Client::registerPeerFiles(int port)
+{
+  if (m_server)
+    m_server->registerPeerFiles(port);
+}
+
 void Client::sendFiles(const std::vector<std::string> &paths)
 {
   if (m_server == nullptr || !isConnected()) {

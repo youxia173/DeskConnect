@@ -7,6 +7,8 @@
 
 #include "SecureSocket.h"
 #include "SecureUtils.h"
+#include "io/StreamFilter.h"
+#include <QHostAddress>
 
 #include "arch/ArchException.h"
 #include "base/IEventQueue.h"
@@ -39,6 +41,46 @@ struct Ssl
   SSL_CTX *m_context = nullptr;
   SSL *m_ssl = nullptr;
 };
+
+#ifdef Q_OS_WIN
+#include <winsock2.h>
+#else
+#include <netinet/in.h>
+#include <sys/socket.h>
+#endif
+
+QJsonObject SecureSocket::peerRoute(deskflow::IStream *stream)
+{
+  auto *filter = dynamic_cast<StreamFilter *>(stream);
+  auto *socket = filter ? dynamic_cast<SecureSocket *>(filter->getStream()) : nullptr;
+  if (!socket || socket->m_securityLevel != SecurityLevel::PeerAuth)
+    return {};
+  std::scoped_lock guard(socket->ssl_mutex_);
+  if (!socket->m_secureReady || !socket->m_ssl || !socket->m_ssl->m_ssl)
+    return {};
+  auto *ssl = socket->m_ssl->m_ssl;
+  const auto fd = SSL_get_fd(ssl);
+  sockaddr_storage local{}, remote{};
+#ifdef Q_OS_WIN
+  int localSize = sizeof(local), remoteSize = sizeof(remote);
+#else
+  socklen_t localSize = sizeof(local), remoteSize = sizeof(remote);
+#endif
+  if (getsockname(fd, reinterpret_cast<sockaddr *>(&local), &localSize) ||
+      getpeername(fd, reinterpret_cast<sockaddr *>(&remote), &remoteSize))
+    return {};
+  const QHostAddress a(QHostAddress(reinterpret_cast<sockaddr *>(&local)).toIPv4Address());
+  const QHostAddress b(QHostAddress(reinterpret_cast<sockaddr *>(&remote)).toIPv4Address());
+  if (!a.isPrivateUse() || !b.isPrivateUse() || a.isLoopback() || b.isLoopback())
+    return {};
+  const auto *certificate = SSL_get0_peer_certificate(ssl);
+  if (!certificate)
+    return {};
+  const auto pin = deskflow::sslCertFingerprint(certificate, QCryptographicHash::Sha256);
+  if (!pin.isValid())
+    return {};
+  return {{"local", a.toString()}, {"ip", b.toString()}, {"pin", QString::fromLatin1(pin.data.toHex())}};
+}
 
 static int verifyIgnoreCertCallback(X509_STORE_CTX *, void *)
 {

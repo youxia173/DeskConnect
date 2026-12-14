@@ -40,6 +40,13 @@ void ClientProxy1_5::fileChunkSending(uint8_t mark, char *data, size_t dataSize)
 
 bool ClientProxy1_5::parseMessage(const uint8_t *code)
 {
+  if (memcmp(code, "PFR1", 4) == 0) {
+    uint16_t port = 0;
+    if (getStream()->getSize() != 2 || !ProtocolUtil::readf(getStream(), "%2i", &port))
+      return false;
+    m_server->registerPeerFiles(this, port);
+    return true;
+  }
   if (memcmp(code, "DCAR", 4) == 0) {
     // Fixed body: enabled byte + UUID, no unbounded strings or ADB work here.
     uint8_t body[33];

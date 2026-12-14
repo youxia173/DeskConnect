@@ -7,6 +7,7 @@
  */
 
 #include "client/ServerProxy.h"
+#include "net/SecureSocket.h"
 
 #include "base/IEventQueue.h"
 #include "base/Log.h"
@@ -334,7 +335,19 @@ ServerProxy::ConnectionResult ServerProxy::parseMessage(const uint8_t *code)
     dragInfoReceived();
   }
 
-  else if (memcmp(code, kMsgDFileOffer, 4) == 0) {
+  else if (memcmp(code, "PFL1", 4) == 0) {
+    uint32_t length = 0;
+    if (m_peerBindAddress.isEmpty() || !ProtocolUtil::readf(m_stream, "%4i", &length) || length == 0 ||
+        length > 32768 || length != m_stream->getSize())
+      return Unknown;
+    QByteArray roster(length, Qt::Uninitialized);
+    if (m_stream->read(roster.data(), length) != length)
+      return Unknown;
+    ipcSendToClient(
+        "peerRoster",
+        QString::fromLatin1(roster.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals))
+    );
+  } else if (memcmp(code, kMsgDFileOffer, 4) == 0) {
     resetKeepAliveAlarm();
     fileOfferReceived();
   }
@@ -578,6 +591,7 @@ void ServerProxy::enter()
   m_isUserNotifiedAboutLayoutSyncError = false;
 
   // forward
+  ipcSendToClient("inputFocus", QString::fromStdString(m_client->getName()));
   m_client->enter(x, y, seqNum, static_cast<KeyModifierMask>(mask), false);
 }
 
@@ -590,6 +604,7 @@ void ServerProxy::leave()
   flushCompressedMouse();
 
   // forward
+  ipcSendToClient("inputFocus", QString());
   m_client->leave();
 }
 
@@ -843,6 +858,17 @@ void ServerProxy::resetOptions()
   }
 }
 
+void ServerProxy::registerPeerFiles(int port)
+{
+  if (m_peerBindAddress.isEmpty())
+    return;
+  if (port == -1) {
+    ipcSendToClient("peerBind", m_peerBindAddress);
+  } else if (port == 0 || (port >= 1024 && port <= 65535)) {
+    ProtocolUtil::writef(m_stream, "PFR1%2i", static_cast<uint16_t>(port));
+  }
+}
+
 void ServerProxy::setOptions()
 {
   // parse
@@ -859,6 +885,10 @@ void ServerProxy::setOptions()
   m_client->setOptions(options);
 
   for (size_t i = 0; i + 1 < options.size(); i += 2) {
+    if (options[i] == kOptionPeerFiles && options[i + 1] == 1 && deskflow::isFileTransferEnabled()) {
+      m_peerBindAddress = SecureSocket::peerRoute(m_stream)["local"].toString();
+      registerPeerFiles(-1);
+    }
     if (options[i] == kOptionClipboardFiles && options[i + 1] == 1 && !m_clipboardFiles) {
       m_clipboardFiles = std::make_unique<deskflow::ClipboardFiles>(
           m_events, m_client->getScreen()->getPlatformScreen(),

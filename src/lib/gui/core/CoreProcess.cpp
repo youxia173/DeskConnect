@@ -524,10 +524,13 @@ void CoreProcess::start(std::optional<ProcessMode> processModeOption)
           m_coreIpcClient->setRetryLimit(20);
           m_coreIpcClient->setRetryIntervalMs(250);
           connect(m_coreIpcClient, &ipc::CoreIpcClient::commandReceived, this, &CoreProcess::onCoreIpcMessageReceived);
-          connect(m_coreIpcClient, &ipc::CoreIpcClient::connected, this, [] {
+          connect(m_coreIpcClient, &ipc::CoreIpcClient::connected, this, [this] {
+            if (m_mode == Settings::CoreMode::Client)
+              peerPort(-1);
             qDebug("connected to core ipc server");
           });
           connect(m_coreIpcClient, &ipc::CoreIpcClient::connectionFailed, this, [this] {
+            Q_EMIT peerBind(QString());
             qWarning("failed to establish core ipc connection");
             if (m_processState == ProcessState::Started) {
               QTimer::singleShot(kRetryDelay, this, [this] {
@@ -539,6 +542,7 @@ void CoreProcess::start(std::optional<ProcessMode> processModeOption)
             }
           });
           connect(m_coreIpcClient, &ipc::CoreIpcClient::serverShutdown, this, [this, client = m_coreIpcClient] {
+            Q_EMIT peerBind(QString());
             qDebug("core ipc server shut down cleanly");
             client->deleteLater();
             if (m_coreIpcClient == client)
@@ -739,6 +743,12 @@ void CoreProcess::fileTransferFullSpeed()
   m_coreIpcClient->fileTransferFullSpeed();
 }
 
+void CoreProcess::peerPort(int port)
+{
+  if (m_coreIpcClient && m_coreIpcClient->isConnected())
+    m_coreIpcClient->peerPort(port);
+}
+
 void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString &args)
 {
   if (command == "connectionState") {
@@ -750,6 +760,12 @@ void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString
       return;
     }
     setConnectionState(state);
+  } else if (command == "peerBind") {
+    Q_EMIT peerBind(args);
+  } else if (command == "peerRoster") {
+    Q_EMIT peerRoster(QByteArray::fromBase64(args.toLatin1(), QByteArray::Base64UrlEncoding));
+  } else if (command == "inputFocus") {
+    Q_EMIT inputFocus(args);
   } else if (command == "connectedClients") {
     const auto clients = args.isEmpty() ? QStringList() : args.split(",");
     Q_EMIT connectedClientsChanged(clients);

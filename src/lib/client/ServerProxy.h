@@ -38,6 +38,7 @@ to the server and messages from the server to calls on the client.
 class ServerProxy
 {
 public:
+  void registerPeerFiles(int port);
   /*!
   Process messages from the server on \p stream and forward to
   \p client.
@@ -122,6 +123,7 @@ private:
 private:
   using MessageParser = ConnectionResult (ServerProxy::*)(const uint8_t *);
 
+  QString m_peerBindAddress;
   Client *m_client = nullptr;
   deskflow::IStream *m_stream = nullptr;
 

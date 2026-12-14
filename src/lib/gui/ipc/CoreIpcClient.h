@@ -17,6 +17,10 @@ class CoreIpcClient : public IpcClient
   Q_OBJECT
 
 public:
+  void peerPort(int port)
+  {
+    sendMessage(QStringLiteral("peerPort=%1").arg(port));
+  }
   explicit CoreIpcClient(QObject *parent = nullptr);
 
   void sendStop();

@@ -176,6 +176,13 @@ void App::quit() const
   getEvents()->addEvent(Event(EventTypes::Quit));
 }
 
+void App::queuePeerFilePort(int port)
+{
+  auto *info = new PeerFilePortInfo();
+  info->port = port;
+  getEvents()->addEvent(Event(EventTypes::AppPeerFilePort, getEvents()->getSystemTarget(), info));
+}
+
 void App::queueSendFiles(const QString &peer, const QStringList &paths)
 {
   auto *info = new SendFilesInfo();

@@ -9,6 +9,7 @@
 
 #include "net/SecurityLevel.h"
 #include "net/TCPSocket.h"
+#include <QJsonObject>
 
 #include <memory>
 #include <mutex>
@@ -28,6 +29,8 @@ A secure socket using SSL.
 class SecureSocket : public TCPSocket
 {
 public:
+  // Populated only for an authenticated live core connection on a private LAN.
+  static QJsonObject peerRoute(deskflow::IStream *stream);
   SecureSocket(
       IEventQueue *events, SocketMultiplexer *socketMultiplexer, IArchNetwork::AddressFamily family,
       SecurityLevel securityLevel = SecurityLevel::Encrypted

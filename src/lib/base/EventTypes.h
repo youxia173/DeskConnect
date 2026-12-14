@@ -159,6 +159,7 @@ enum class EventTypes : uint32_t
   ServerAppResetServer,
 
   /// GUI requested sending files to a connected peer (data is SendFilesInfo).
+  AppPeerFilePort,
   AppSendFiles,
 
   /// GUI requested cancelling the current outbound/inbound file transfer.

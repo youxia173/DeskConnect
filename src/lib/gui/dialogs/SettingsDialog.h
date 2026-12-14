@@ -22,6 +22,10 @@ class SettingsDialog : public QDialog
   Q_OBJECT
 
 public:
+  bool savedThemeOnly() const
+  {
+    return m_savedThemeOnly;
+  }
   void extracted();
   SettingsDialog(QWidget *parent, const ServerConfig &serverConfig);
   ~SettingsDialog() override;
@@ -68,6 +72,9 @@ private:
    * @return true when any client settings in the gui do not match the stored settings values.
    */
   bool isModified() const;
+  QVariantList otherControlValues() const;
+  QVariantList m_initialOtherControls;
+  bool m_savedThemeOnly = false;
 
   /**
    * @brief isDefault

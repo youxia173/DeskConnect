@@ -81,6 +81,7 @@ public:
 
   void run(QThread &coreThread);
   void quit() const;
+  void queuePeerFilePort(int port);
   void queueSendFiles(const QString &peer, const QStringList &paths);
   void queueCancelFileTransfer();
   void queueFileTransferFullSpeed();

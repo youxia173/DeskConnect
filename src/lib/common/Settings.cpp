@@ -285,7 +285,7 @@ QVariant Settings::defaultValue(const QString &key)
     return QStringLiteral("ripple");
 
   if (key == Gui::Theme)
-    return QStringLiteral("light");
+    return QStringLiteral("neon");
 
   if (key == Core::ProcessMode) {
     return Settings::ProcessMode::Desktop;

@@ -37,6 +37,12 @@ private:
   int m_exitCode;
 };
 
+class PeerFilePortInfo : public EventData
+{
+public:
+  int port = 0;
+};
+
 class SendFilesInfo : public EventData
 {
 public:

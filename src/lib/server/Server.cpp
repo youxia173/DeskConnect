@@ -7,6 +7,8 @@
  */
 
 #include "server/Server.h"
+#include "net/SecureSocket.h"
+#include <QUuid>
 
 #include "base/IEventQueue.h"
 #include "base/Log.h"
@@ -363,6 +365,51 @@ void Server::sendConnectedClientsIpc() const
   ipcSendToClient("connectedClients", clientList.join(","));
 }
 
+void Server::registerPeerFiles(BaseClientProxy *sender, unsigned port)
+{
+  if (!m_clientSet.contains(sender))
+    return;
+  if (port == 0) {
+    if (m_peerFiles.erase(sender))
+      publishPeerFiles();
+    return;
+  }
+  if (port < 1024 || !deskflow::isFileTransferEnabled())
+    return;
+  auto route = SecureSocket::peerRoute(sender->getStream());
+  if (route.isEmpty() || (!m_peerFiles.contains(sender) && m_peerFiles.size() >= 32))
+    return;
+  if (m_peerFiles.contains(sender) && m_peerFiles.at(sender)["port"].toInt() == int(port))
+    return;
+  route.remove("local");
+  route["port"] = int(port);
+  route["name"] = QString::fromStdString(getName(sender));
+  route["session"] = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  m_peerFiles[sender] = route;
+  publishPeerFiles();
+}
+
+void Server::publishPeerFiles() const
+{
+  QJsonArray peers;
+  QMap<QString, int> counts;
+  for (const auto &[client, route] : m_peerFiles)
+    ++counts[route["pin"].toString()];
+  for (const auto &[client, route] : m_peerFiles)
+    if (counts.value(route["pin"].toString()) == 1)
+      peers.append(route);
+  for (const auto &[client, route] : m_peerFiles) {
+    const QJsonObject list{
+        {"v", 1},
+        {"host", QString::fromStdString(getName(m_primaryClient))},
+        {"self", route["session"]},
+        {"peers", peers}
+    };
+    const auto json = QJsonDocument(list).toJson(QJsonDocument::Compact).toStdString();
+    ProtocolUtil::writef(client->getStream(), "PFL1%s", &json);
+  }
+}
+
 void Server::onAndroidRecovery(BaseClientProxy *sender, const std::string &id, bool enabled)
 {
   const auto name = getName(sender);
@@ -543,6 +590,7 @@ void Server::switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forSc
 
     // cut over
     m_active = dst;
+    ipcSendToClient("inputFocus", QString::fromStdString(getName(dst)));
 
     // increment enter sequence number
     ++m_seqNum;
@@ -1138,6 +1186,10 @@ void Server::sendOptions(BaseClientProxy *client) const
     }
   }
 
+  if (deskflow::isFileTransferEnabled() && !SecureSocket::peerRoute(client->getStream()).isEmpty()) {
+    optionsList.push_back(kOptionPeerFiles);
+    optionsList.push_back(1);
+  }
   // The extension stays disabled until a peer replies with DFOF hello.
   optionsList.push_back(kOptionClipboardFiles);
   optionsList.push_back(1);
@@ -2170,6 +2222,9 @@ bool Server::removeClient(BaseClientProxy *client)
     return false;
   }
 
+  if (m_peerFiles.erase(client))
+    publishPeerFiles();
+
   // Abort outbound file transfer if it targets this client.
   if (m_fileSend.isActive() && (m_sentFilesTarget.empty() || getName(client) == m_sentFilesTarget)) {
     m_fileSend.cancel();
@@ -2300,6 +2355,8 @@ void Server::forceLeaveClient(const BaseClientProxy *client)
 
     // cut over
     m_active = m_primaryClient;
+
+    ipcSendToClient("inputFocus", QString::fromStdString(getName(m_primaryClient)));
 
     // enter new screen (unless we already have because of the
     // screen saver)

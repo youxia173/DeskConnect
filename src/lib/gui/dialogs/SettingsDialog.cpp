@@ -9,6 +9,7 @@
 #include "SettingsDialog.h"
 #include "common/LogLevel.h"
 #include "common/PlatformInfo.h"
+#include "gui/StyleUtils.h"
 #include "ui_SettingsDialog.h"
 
 #include "common/I18N.h"
@@ -57,10 +58,6 @@ SettingsDialog::SettingsDialog(QWidget *parent, const ServerConfig &serverConfig
   I18N::reDetectLanguages();
   ui->comboLanguage->addItems(I18N::detectedLanguages());
   ui->comboLanguage->setCurrentText(I18N::toNativeName(I18N::currentLanguage()));
-
-  ui->comboTheme->clear();
-  ui->comboTheme->addItem(tr("Light"), QStringLiteral("light"));
-  ui->comboTheme->addItem(tr("Dark"), QStringLiteral("dark"));
 
   updateText();
 
@@ -122,6 +119,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, const ServerConfig &serverConfig
   setWindowFlags((windowFlags() | Qt::CustomizeWindowHint) & ~Qt::WindowMinMaxButtonsHint);
 
   setButtonBoxEnabledButtons();
+  m_initialOtherControls = otherControlValues();
   initConnections();
 }
 
@@ -170,7 +168,11 @@ void SettingsDialog::initConnections() const
   connect(ui->comboInterface, &QComboBox::currentIndexChanged, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->comboTlsKeyLength, &QComboBox::currentIndexChanged, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->comboLanguage, &QComboBox::currentIndexChanged, this, &SettingsDialog::setButtonBoxEnabledButtons);
-  connect(ui->comboTheme, &QComboBox::currentIndexChanged, this, &SettingsDialog::setButtonBoxEnabledButtons);
+  connect(ui->comboTheme, &QComboBox::currentIndexChanged, this, [this] {
+    applyAppTheme(ui->comboTheme->currentData().toString());
+    setButtonBoxEnabledButtons();
+  });
+  connect(this, &QDialog::rejected, this, [] { applyAppTheme(); });
   connect(ui->rbAutoHide, &QRadioButton::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->cbPreventSleep, &QCheckBox::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->cbMouseLocator, &QCheckBox::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
@@ -349,6 +351,7 @@ void SettingsDialog::resetAllSettings()
 
 void SettingsDialog::updateText()
 {
+  setThemeChoices(ui->comboTheme);
   const auto logLevels = LogLevel::logLevelNames().count();
   const QStringList toolTips = {tr("Required messages"),        tr("Non-fatal errors"), tr("General warnings"),
                                 tr("General events [Default]"), tr("Debug entries"),    tr("Verbose debug output")};
@@ -367,8 +370,34 @@ void SettingsDialog::updateText()
   }
 }
 
+// Compare the displayed controls, since a legacy configuration can contain
+// values normalized by the settings form before the user makes any edits.
+QVariantList SettingsDialog::otherControlValues() const
+{
+  QVariantList values;
+  for (auto *button : findChildren<QAbstractButton *>())
+    if (button->isCheckable())
+      values.append(button->isChecked());
+  for (auto *group : findChildren<QGroupBox *>())
+    if (group->isCheckable())
+      values.append(group->isChecked());
+  for (auto *combo : findChildren<QComboBox *>())
+    if (combo != ui->comboTheme)
+      values.append(combo->currentIndex());
+  for (auto *edit : findChildren<QLineEdit *>())
+    values.append(edit->text());
+  values.append(MouseLocatorBinding::fromSequence(ui->keyMouseLocator->keySequence()));
+  return values;
+}
+
 void SettingsDialog::accept()
 {
+  if (ui->comboTheme->currentData().toString() != themeId() && otherControlValues() == m_initialOtherControls) {
+    m_savedThemeOnly = true;
+    Settings::setValue(Settings::Gui::Theme, ui->comboTheme->currentData().toString());
+    QDialog::accept();
+    return;
+  }
   Settings::setValue(Settings::Core::Port, ui->sbPort->value());
   Settings::setValue(Settings::Core::Interface, ui->comboInterface->currentData());
   Settings::setValue(Settings::Log::Level, ui->comboLogLevel->currentData());
@@ -455,9 +484,9 @@ void SettingsDialog::loadFromConfig()
     ui->comboMouseLocatorStyle->setCurrentIndex(styleIndex >= 0 ? styleIndex : 0);
   }
   {
-    const auto theme = Settings::value(Settings::Gui::Theme).toString();
+    const auto theme = themeId();
     const int themeIndex = ui->comboTheme->findData(theme);
-    ui->comboTheme->setCurrentIndex(themeIndex >= 0 ? themeIndex : 0);
+    ui->comboTheme->setCurrentIndex(themeIndex);
   }
   ui->groupFileTransfer->setChecked(Settings::value(Settings::FileTransfer::Enabled).toBool());
   {
@@ -681,7 +710,7 @@ bool SettingsDialog::isModified() const
       (ui->cbFileTransferLimitSpeed->isChecked() != Settings::value(Settings::FileTransfer::LimitSpeed).toBool()) ||
       (ui->sbFileTransferMaxSpeedMibs->value() != Settings::value(Settings::FileTransfer::MaxSpeedMibs).toInt()) ||
       (ui->cbShellSendMenu->isChecked() != Settings::value(Settings::Gui::ShellSendMenu).toBool()) ||
-      (ui->comboTheme->currentData().toString() != Settings::value(Settings::Gui::Theme).toString()) ||
+      (ui->comboTheme->currentData().toString() != themeId()) ||
       (I18N::nativeTo639Name(ui->comboLanguage->currentText()) != Settings::value(Settings::Core::Language).toString());
 
   if (!ignoreInterface)
@@ -807,7 +836,7 @@ void SettingsDialog::resetToDefault()
   {
     const auto theme = Settings::defaultValue(Settings::Gui::Theme).toString();
     const int themeIndex = ui->comboTheme->findData(theme);
-    ui->comboTheme->setCurrentIndex(themeIndex >= 0 ? themeIndex : 0);
+    ui->comboTheme->setCurrentIndex(themeIndex);
   }
 
   qDebug() << "reset to default values";

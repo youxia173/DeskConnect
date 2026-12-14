@@ -15,12 +15,13 @@
 #include "deskflow/ClipboardTypes.h"
 #include "deskflow/KeyTypes.h"
 #include "deskflow/MouseTypes.h"
-#include "filetransfer/FileReceiveSession.h"
 #include "filetransfer/ClipboardFiles.h"
+#include "filetransfer/FileReceiveSession.h"
 #include "filetransfer/FileSend.h"
 #include "filetransfer/TransferProgress.h"
 #include "server/AndroidRecovery.h"
 #include "server/Config.h"
+#include <QJsonObject>
 
 #include <climits>
 #include <map>
@@ -211,6 +212,7 @@ public:
   void onFileChunk(BaseClientProxy *sender, uint8_t mark, const std::string &data);
   //! Handle CFTR (paste requested remote file contents)
   void onClipboardFileRequest(BaseClientProxy *sender);
+  void registerPeerFiles(BaseClientProxy *sender, unsigned port);
   void onAndroidRecovery(BaseClientProxy *sender, const std::string &id, bool enabled);
   void onClipboardFileOffer(BaseClientProxy *sender, const std::string &message);
   //! Push local files to a named client (empty name = the only connected client).
@@ -503,6 +505,8 @@ private:
   std::map<std::string, std::unique_ptr<deskflow::ClipboardFiles>> m_clipboardFiles;
   std::string m_localClipboardFiles;
   bool m_fileClipboardActive = false;
+  void publishPeerFiles() const;
+  std::map<BaseClientProxy *, QJsonObject> m_peerFiles;
   bool m_forceLocalFileOffer = false;
   std::string m_fileReceiveSource;
   deskflow::FileSendSession m_fileSend;

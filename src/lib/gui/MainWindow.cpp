@@ -8,6 +8,7 @@
  */
 
 #include "MainWindow.h"
+#include "peer/PeerFiles.h"
 #include "ui_MainWindow.h"
 
 #include "Diagnostic.h"
@@ -170,6 +171,7 @@ MainWindow::MainWindow()
   setupControls();
   updateText();
   m_ethernetBeacon = new EthernetBeacon(this);
+  setupConsole();
   connectSlots();
   setupTrayIcon();
   updateScreenName();
@@ -195,6 +197,7 @@ MainWindow::MainWindow()
 
   applyConfig();
   m_statusBar->setSecurityIcon(TlsUtility::isEnabled());
+  refreshConsole();
   restoreWindow();
 
 #ifdef Q_OS_MACOS
@@ -480,6 +483,7 @@ void MainWindow::settingsChanged(const QString &key)
 {
   if (key == Settings::Gui::Theme) {
     applyAppTheme();
+    updateNetworkInfo();
 #ifdef Q_OS_WIN
     setWindowIcon(QIcon(QStringLiteral(":/deskflow.ico")));
 #else
@@ -489,6 +493,14 @@ void MainWindow::settingsChanged(const QString &key)
     return;
   }
 
+  if (key == Settings::FileTransfer::Enabled || key == Settings::FileTransfer::ReceiveDir ||
+      key == Settings::FileTransfer::MaxSpeedMibs || key == Settings::FileTransfer::LimitSpeed ||
+      key == Settings::FileTransfer::MaxSizeMb || key == Settings::Security::Certificate ||
+      key == Settings::Security::TlsEnabled || key == Settings::Bluetooth::Enabled) {
+    m_peerFiles->stop();
+    m_coreProcess.peerPort(0);
+    m_coreProcess.peerPort(-1);
+  }
   if (key == Settings::FileTransfer::Enabled) {
     updateSendFilesAction();
   }
@@ -680,6 +692,8 @@ void MainWindow::openSettings()
   connect(&dialog, &SettingsDialog::requestRemoveAllSettings, this, &MainWindow::clearSettings, Qt::UniqueConnection);
   if (dialog.exec() == QDialog::Accepted) {
     Settings::save();
+    if (dialog.savedThemeOnly())
+      return;
     disconnect(&dialog, &SettingsDialog::requestRemoveAllSettings, nullptr, nullptr);
 
     applyConfig();
@@ -1206,6 +1220,11 @@ void MainWindow::coreProcessStateChanged(ProcessState state)
 {
   using enum ProcessState;
   updateStatus();
+  if (state == Stopped || state == Stopping) {
+    m_peerFiles->stop();
+    m_connectedClients.clear();
+    m_focus.clear();
+  }
   if (state == Started) {
     qDebug() << "recording that core has started";
     Settings::setValue(Settings::Gui::AutoStartCore, true);
@@ -1267,6 +1286,8 @@ void MainWindow::coreConnectionStateChanged(ConnectionState state)
   // to anything except connected. the only way the padlock shows is
   // when the correct TLS version string is detected.
   if (state != ConnectionState::Connected) {
+    m_peerFiles->stop();
+    m_focus.clear();
     secureSocket(false);
     // Mid-transfer disconnect leaves the progress strip stuck and crushing the form.
     if (m_fileTransferPanel != nullptr && m_fileTransferPanel->isVisible()) {
@@ -1312,6 +1333,12 @@ void MainWindow::changeEvent(QEvent *e)
     setTrayIcon();
   } else if (e->type() == QEvent::LanguageChange) {
     ui->retranslateUi(this);
+    if (auto *theme = findChild<QComboBox *>("consoleTheme")) {
+      setThemeChoices(theme);
+      const auto label = QCoreApplication::translate("SettingsDialog", "Theme");
+      findChild<QLabel *>("consoleThemeLabel")->setText(label);
+      theme->setAccessibleName(label);
+    }
     updateModeControlLabels();
     updateNetworkInfo();
     updateStatus();
@@ -1563,6 +1590,7 @@ void MainWindow::updateSendFilesAction()
       canSend = !m_connectedClients.isEmpty();
     }
   }
+  refreshConsole();
   m_actionSendFiles->setEnabled(canSend);
 }
 
@@ -1572,11 +1600,49 @@ void MainWindow::sendFiles()
     return;
   }
 
+  const auto mode = m_coreProcess.mode();
+  if (sender() == m_actionSendFiles && m_recipient->count() > 0) {
+    QStringList labels;
+    QMap<QString, QPair<QString, QString>> choices;
+    for (int i = 0; i < m_recipient->count(); ++i) {
+      const auto label = m_recipient->itemText(i);
+      const auto name = m_recipient->itemData(i).toString();
+      labels.append(label);
+      choices.insert(label, {name, m_peerFiles->sessionFor(name)});
+    }
+    bool ok = true;
+    const auto label = labels.size() == 1 ? labels.first()
+                                          : QInputDialog::getItem(
+                                                this, tr("Send files"), tr("Send to:"), labels,
+                                                qMax(0, m_recipient->currentIndex()), false, &ok
+                                            );
+    if (!ok)
+      return;
+    const auto choice = choices.value(label);
+    const auto index = m_recipient->findData(choice.first);
+    if (mode != m_coreProcess.mode() || index < 0 || m_peerFiles->sessionFor(choice.first) != choice.second) {
+      QMessageBox::warning(this, kAppName, tr("目标已断开或重新连接，请重新选择。"));
+      return;
+    }
+    m_recipient->setCurrentIndex(index);
+  }
+  const auto target = m_recipient->currentData().toString();
+  const auto session = m_peerFiles->sessionFor(target);
+  if (m_recipient->currentIndex() < 0)
+    return;
   const auto paths = QFileDialog::getOpenFileNames(this, tr("Select files to send"));
   if (paths.isEmpty()) {
     return;
   }
-  sendFilesFromPaths(paths);
+  if (mode != m_coreProcess.mode() || !m_actionSendFiles->isEnabled() || m_recipient->findData(target) < 0) {
+    QMessageBox::warning(this, kAppName, tr("收件设备已离线，请重新选择。"));
+    return;
+  }
+  if (mode == CoreMode::Client && !target.isEmpty()) {
+    m_peerFiles->send(target, session, paths);
+  } else if (!m_coreProcess.sendFiles(target, paths)) {
+    QMessageBox::warning(this, kAppName, tr("Could not send files. Is DeskConnect running?"));
+  }
 }
 
 void MainWindow::sendFilesFromPaths(const QStringList &paths)

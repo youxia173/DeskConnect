@@ -8,13 +8,14 @@
 #pragma once
 
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
 #include <QFileInfoList>
 #include <QFontDatabase>
 #include <QIcon>
 #include <QPalette>
+#include <QSignalBlocker>
 #include <QStyle>
-#include <QStyleFactory>
 #include <QStyleHints>
 #include <QWidget>
 
@@ -31,16 +32,30 @@ namespace deskflow::gui {
 inline QString themeId()
 {
   const auto theme = Settings::value(Settings::Gui::Theme).toString().toLower();
-  // Legacy "cyber" maps to dark.
+  if (theme == QStringLiteral("light") || theme == QStringLiteral("neon"))
+    return theme;
+  // Preserve the appearance of installations using the legacy cyber value.
   if (theme == QLatin1String("dark") || theme == QLatin1String("cyber")) {
     return QStringLiteral("dark");
   }
-  return QStringLiteral("light");
+  return Settings::defaultValue(Settings::Gui::Theme).toString();
+}
+
+inline void setThemeChoices(QComboBox *combo)
+{
+  const QSignalBlocker block(combo);
+  const QString selected = combo->count() ? combo->currentData().toString() : themeId();
+  combo->clear();
+  combo->addItem(QCoreApplication::translate("SettingsDialog", "Light"), QStringLiteral("light"));
+  combo->addItem(QCoreApplication::translate("SettingsDialog", "Dark"), QStringLiteral("dark"));
+  combo->addItem(QCoreApplication::translate("SettingsDialog", "Neon"), QStringLiteral("neon"));
+  const int index = combo->findData(selected);
+  combo->setCurrentIndex(index >= 0 ? index : combo->findData(themeId()));
 }
 
 inline bool isDarkMode()
 {
-  return themeId() == QLatin1String("dark");
+  return themeId() != QLatin1String("light");
 }
 
 inline QString iconMode()
@@ -98,8 +113,54 @@ inline QPalette darkPalette()
   return p;
 }
 
-//! Apply Light / Dark theme (window chrome follows app, not OS).
-inline void applyAppTheme()
+inline QPalette neonPalette()
+{
+  auto p = darkPalette();
+  p.setColor(QPalette::Window, QColor("#091314"));
+  p.setColor(QPalette::WindowText, QColor("#edf2fc"));
+  p.setColor(QPalette::Base, QColor("#0b1b1b"));
+  p.setColor(QPalette::AlternateBase, QColor("#102321"));
+  p.setColor(QPalette::Text, QColor("#edf2fc"));
+  p.setColor(QPalette::Button, QColor("#132d2a"));
+  p.setColor(QPalette::ButtonText, QColor("#edf2fc"));
+  p.setColor(QPalette::Highlight, QColor("#77e4db"));
+  p.setColor(QPalette::HighlightedText, QColor("#091314"));
+  p.setColor(QPalette::Link, QColor("#77e4db"));
+  p.setColor(QPalette::LinkVisited, QColor("#c9baff"));
+  p.setColor(QPalette::ToolTipBase, QColor("#19332f"));
+  p.setColor(QPalette::ToolTipText, QColor("#edf2fc"));
+  return p;
+}
+
+// The layout stays identical across themes. Only small accents indicate focus.
+inline QString consoleStyle(const QString &id)
+{
+  const QString sheet = QStringLiteral(
+      "QWidget#terminalPage { background:%1; }"
+      "QFrame#terminalPanel { background:%2; color:%5; border:1px solid %5; }"
+      "#terminalPage QLabel { color:%3; }"
+      "#terminalPage QLabel#sectionTitle { font-size:17px; font-weight:bold; padding-left:7px; border-left:3px solid %6; }"
+      "#terminalPage QLabel#consoleTitle { font-size:25px; font-weight:bold; }"
+      "#terminalPage QLabel#sectionField { color:%6; font-size:11px; padding-bottom:5px; border-bottom:1px solid %5; }"
+      "#terminalPage QLabel#consoleOverview { color:%6; font-weight:bold; }"
+      "#terminalPage QLabel[consoleCard=true] { background:%4; color:%3; border:1px solid %5; padding:7px; }"
+      "#terminalPage QLabel[consoleOffline=true] { background:%2; border-style:dashed; }"
+      "#terminalPage QLabel[consoleFocus=true] { background:%7; color:%3; border:2px solid %8; }"
+      "#terminalPage QPushButton, #terminalPage QComboBox { background:%4; color:%3; padding:5px 8px; border:1px solid %5; }"
+      "#terminalPage QPushButton:hover, #terminalPage QComboBox:hover { border-color:%6; }"
+      "#terminalPage QPushButton#consoleSendFiles:enabled { color:%6; border-color:%6; font-weight:bold; }"
+      "#terminalPage QPushButton:disabled, #terminalPage QComboBox:disabled { color:palette(placeholder-text); border-style:dashed; }"
+      "#terminalPage QLabel#transferWarning, QLabel[validationWarning=true] { color:palette(link-visited); }"
+      "QComboBox:focus, QPushButton:focus { outline:2px solid %6; outline-offset:-2px; }"
+  );
+  if (id == QStringLiteral("neon"))
+    return sheet.arg("#070f10", "#0a1717", "#d5eee8", "#102725", "#537d74", "#69e4d3", "#151a25", "#ac97ff");
+  if (id == QStringLiteral("dark"))
+    return sheet.arg("#272a30", "#30343b", "#e4e9ef", "#3b424b", "#74818e", "#a9c9dd", "#384553", "#b4cce0");
+  return sheet.arg("#f3f7f8", "#ffffff", "#19323c", "#edf4f6", "#829ca5", "#176278", "#e0eef3", "#366c89");
+}
+
+inline void applyAppTheme(const QString &id = themeId())
 {
   auto *app = qobject_cast<QApplication *>(QCoreApplication::instance());
   if (app == nullptr) {
@@ -107,19 +168,31 @@ inline void applyAppTheme()
   }
 
 #if !defined(Q_OS_MACOS)
-  if (auto *fusion = QStyleFactory::create(QStringLiteral("Fusion"))) {
-    app->setStyle(fusion);
-  }
+  if (app->style()->objectName().compare(QStringLiteral("fusion"), Qt::CaseInsensitive) != 0 &&
+      app->styleSheet().isEmpty())
+    app->setStyle(QStringLiteral("Fusion"));
 #endif
 
-  const bool dark = isDarkMode();
-  app->setStyleSheet(QString());
-  app->setPalette(dark ? darkPalette() : lightPalette());
+  const bool dark = id != QStringLiteral("light");
 
   // Native title bar (min/max/close row) follows the app theme, not Windows.
   if (auto *hints = app->styleHints()) {
     hints->setColorScheme(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
   }
+
+  auto palette = id == QStringLiteral("neon") ? neonPalette() : dark ? darkPalette() : lightPalette();
+  if (dark && id != QStringLiteral("neon")) {
+    palette.setColor(QPalette::Highlight, QColor("#396998"));
+    palette.setColor(QPalette::LinkVisited, QColor("#ffc5a7"));
+  } else if (!dark) {
+    palette.setColor(QPalette::LinkVisited, QColor("#914622"));
+  }
+  const QColor muted(dark ? "#a1aab7" : "#5d6871");
+  palette.setColor(QPalette::PlaceholderText, muted);
+  for (auto role : {QPalette::Text, QPalette::ButtonText, QPalette::WindowText})
+    palette.setColor(QPalette::Disabled, role, muted);
+  app->setPalette(palette);
+  app->setStyleSheet(consoleStyle(id));
 
 #if defined(Q_OS_WIN)
   // Reinforce DWM immersive dark mode on already-created top-level windows.
