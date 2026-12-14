@@ -105,9 +105,9 @@ SettingsDialog::SettingsDialog(QWidget *parent, const ServerConfig &serverConfig
     }
   }
 
-  if (const auto interface = Settings::value(Settings::Core::Interface).toString();
-      !interface.isEmpty() && (ui->comboInterface->findData(interface) == -1)) {
-    ui->comboInterface->addItem(interface, interface);
+  if (const auto savedInterface = Settings::value(Settings::Core::Interface).toString();
+      !savedInterface.isEmpty() && (ui->comboInterface->findData(savedInterface) == -1)) {
+    ui->comboInterface->addItem(savedInterface, savedInterface);
   }
 
   loadFromConfig();
