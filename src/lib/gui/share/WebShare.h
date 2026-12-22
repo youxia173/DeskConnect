@@ -22,6 +22,7 @@ class WebShare final : public QDialog
 public:
   explicit WebShare(QWidget *parent);
   ~WebShare() override;
+  static QByteArray encode(QImage image);
   static QImage qr(const QString &url);
 
 private:

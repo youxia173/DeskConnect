@@ -39,7 +39,8 @@ input,button{font:inherit;border:1px solid #454955;border-radius:8px;background:
 input{width:100%;background:#101116;font-size:18px;letter-spacing:3px}button{cursor:pointer}
 form button{display:block;width:100%;background:#81caff;color:#0b1821;font-weight:600;margin-top:16px}
 button:disabled{opacity:.55}footer{justify-content:center;flex-wrap:wrap;gap:8px;padding:8px}
-canvas{width:100%;height:100%;object-fit:contain;background:#050507;min-height:0;flex:1}
+#viewport{overflow:auto;background:#050507;min-height:0;min-width:0;flex:1}
+canvas{display:block;width:100%;height:100%;object-fit:contain;margin:auto}
 [hidden]{display:none!important}#msg{color:#ffbeae;min-height:18px;font-size:13px;margin-top:10px}
 @media(max-width:500px){header{font-size:13px}button{padding:8px 12px}b{font-size:16px}}
 </style></head>
@@ -47,13 +48,22 @@ canvas{width:100%;height:100%;object-fit:contain;background:#050507;min-height:0
 <section id="entry"><form id="join"><h1>加入屏幕共享</h1><p>请输入共享方提供的本次访问码</p>
 <input id="code" type="password" placeholder="访问码" aria-label="访问码" required maxlength="64" autocomplete="off">
 <button id="go">开始观看</button><div role="alert" id="msg"></div></form></section>
-<canvas id="video" hidden></canvas>
-<footer id="bar" hidden><button id="sound">开启声音</button><button id="full">全屏</button><button id="leave">退出观看</button></footer>
+<div id="viewport" hidden><canvas id="video"></canvas></div>
+<footer id="bar" hidden><button id="sound">开启声音</button><button id="zoom">原始像素</button><button id="full">全屏</button><button id="leave">退出观看</button></footer>
 </main>
 <script>
 'use strict';
 const $=id=>document.getElementById(id), canvas=$('video'), ctx=canvas.getContext('2d');
 let controller=null, audio=null, nextTime=0, latest=null, drawing=false;
+let nativeSize=false;
+function resizeVideo(){
+ const ratio=window.devicePixelRatio||1;
+ canvas.style.width=nativeSize?canvas.width/ratio+'px':'';
+ canvas.style.height=nativeSize?canvas.height/ratio+'px':'';
+ $('zoom').textContent=nativeSize?'适应窗口':'原始像素';
+}
+$('zoom').onclick=()=>{nativeSize=!nativeSize;resizeVideo()};
+window.addEventListener('resize',resizeVideo);
 async function render(token){
  if(drawing)return;
  drawing=true;
@@ -65,7 +75,7 @@ async function render(token){
     if(window.createImageBitmap)bitmap=await createImageBitmap(blob);
     else{url=URL.createObjectURL(blob);bitmap=new Image();bitmap.src=url;await bitmap.decode()}
     if(controller!==token)return;
-    if(canvas.width!==bitmap.width||canvas.height!==bitmap.height){canvas.width=bitmap.width;canvas.height=bitmap.height}
+    if(canvas.width!==bitmap.width||canvas.height!==bitmap.height){canvas.width=bitmap.width;canvas.height=bitmap.height;resizeVideo()}
     ctx.drawImage(bitmap,0,0);$('state').textContent=bitmap.width+' × '+bitmap.height;
    }finally{if(bitmap&&bitmap.close)bitmap.close();if(url)URL.revokeObjectURL(url)}
   }
@@ -86,7 +96,7 @@ function play(data){
 function silent(){if(audio)audio.close();audio=null;nextTime=0;$('sound').textContent='开启声音'}
 function end(message){
  if(controller)controller.abort();controller=null;silent();latest=null;
- canvas.width=1;canvas.hidden=true;$('bar').hidden=true;$('entry').hidden=false;
+ canvas.width=1;$('viewport').hidden=true;nativeSize=false;resizeVideo();$('bar').hidden=true;$('entry').hidden=false;
  $('msg').textContent=message;$('go').disabled=false;$('state').textContent='仅观看';
 }
 $('leave').onclick=()=>end('已退出观看');
@@ -111,7 +121,7 @@ $('join').onsubmit=async event=>{
   const resp=await fetch('/watch',{method:'POST',headers:{'X-DeskConnect':'view'},body:$('code').value,signal:token.signal,cache:'no-store'});
   if(controller!==token)return;
   if(!resp.ok){end(({401:'访问码错误',403:'此设备本次无法加入',429:'请一分钟后重试',503:'观看人数已满'})[resp.status]||'连接失败');return}
-  $('code').value='';$('entry').hidden=true;canvas.hidden=false;$('bar').hidden=false;$('state').textContent='正在等待画面';
+  $('code').value='';$('entry').hidden=true;$('viewport').hidden=false;$('bar').hidden=false;$('state').textContent='正在等待画面';
   const reader=resp.body.getReader();let buffer=new Uint8Array(0);
   for(;;){
    const {done,value}=await reader.read();if(done||controller!==token)break;

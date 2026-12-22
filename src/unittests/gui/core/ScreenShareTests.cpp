@@ -56,6 +56,21 @@ private Q_SLOTS:
     QVERIFY(reserve.listen(QHostAddress::LocalHost, port->value()));
   }
 
+  void webResolution()
+  {
+    for (auto size : {QSize(1920, 1200), QSize(2560, 1440), QSize(3840, 2160), QSize(2160, 3840)}) {
+      QImage source(size, QImage::Format_RGB32);
+      source.fill(Qt::white);
+      for (int x = 0; x < 100; x += 2)
+        for (int y = 0; y < 100; ++y)
+          source.setPixelColor(x, y, Qt::black);
+      auto frame = QImage::fromData(WebShare::encode(source));
+      QCOMPARE(frame.size(), size);
+      QVERIFY(frame.pixelColor(20, 30).red() < 10);
+      QVERIFY(frame.pixelColor(21, 30).red() > 245);
+    }
+  }
+
   void webAccess()
   {
     WebStream server;
@@ -104,9 +119,9 @@ private Q_SLOTS:
       return;
     WebStream server;
     QVERIFY(server.start(QHostAddress::LocalHost, 8, 0, "123456"));
-    QImage image(640, 360, QImage::Format_RGB32);
+    QImage image(2560, 1440, QImage::Format_RGB32);
     image.fill(Qt::blue);
-    auto frame = ScreenPanel::encode(image);
+    auto frame = WebShare::encode(image);
     QVERIFY(WebShare::qr(server.url()).save(dir + "/qr.png"));
     QFile file(dir + "/url.txt");
     QVERIFY(file.open(QIODevice::WriteOnly));

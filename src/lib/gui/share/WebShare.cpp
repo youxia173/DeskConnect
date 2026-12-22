@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "WebShare.h"
-#include "ScreenPanel.h"
+#include <QBuffer>
 #include "SystemAudio.h"
 #include "qr/qrcodegen.hpp"
 #ifdef DC_SHARE_PORTAL
@@ -384,6 +384,29 @@ void WebShare::viewers()
   }
 }
 
+QByteArray WebShare::encode(QImage image)
+{
+  if (image.isNull())
+    return {};
+  // Keep desktop glyphs at native resolution. Fit complex frames into the
+  // browser transport limit without changing the desktop peer protocol.
+  const auto bounds = image.width() >= image.height() ? QSize(4096, 2560) : QSize(2560, 4096);
+  if (image.width() > bounds.width() || image.height() > bounds.height())
+    image = image.scaled(bounds, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+  for (const int quality : {95, 80, 65}) {
+    QByteArray data;
+    QBuffer buffer(&data);
+    buffer.open(QIODevice::WriteOnly);
+    if (!image.save(&buffer, "JPEG", quality))
+      return {};
+    if (data.size() <= 2 * 1024 * 1024)
+      return data;
+    if (quality == 80)
+      image = image.scaled(1920, 1920, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+  }
+  return {};
+}
+
 void WebShare::capture()
 {
   if (!m_server.count() || m_busy)
@@ -428,6 +451,6 @@ void WebShare::capture()
     m_server.broadcast('F', data);
   });
   job->setFuture(QtConcurrent::run([image, window = m_window] {
-    return ScreenPanel::encode(window.id ? window.grab() : image);
+    return WebShare::encode(window.id ? window.grab() : image);
   }));
 }
