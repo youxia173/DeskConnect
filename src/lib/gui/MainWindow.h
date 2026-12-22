@@ -81,6 +81,9 @@ public:
   void open();
   //! Send paths chosen from Explorer / CLI (shows peer picker when needed).
   void sendFilesFromPaths(const QStringList &paths);
+#ifdef Q_OS_LINUX
+  Q_SIGNAL void captureRequested(bool pinClipboard);
+#endif
   ServerConfig &serverConfig()
   {
     return m_serverConfig;

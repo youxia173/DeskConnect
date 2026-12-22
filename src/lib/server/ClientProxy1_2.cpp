@@ -8,6 +8,7 @@
 #include "server/ClientProxy1_2.h"
 
 #include "base/Log.h"
+#include "common/MouseDiagnostics.h"
 #include "deskflow/ProtocolUtil.h"
 
 //
@@ -24,4 +25,7 @@ void ClientProxy1_2::mouseRelativeMove(int32_t xRel, int32_t yRel)
 {
   LOG_VERBOSE("send mouse relative move to \"%s\" %d,%d", getName().c_str(), xRel, yRel);
   ProtocolUtil::writef(getStream(), kMsgDMouseRelMove, xRel, yRel);
+#ifdef _WIN32
+  ++mouseDiagnostics::sent;
+#endif
 }

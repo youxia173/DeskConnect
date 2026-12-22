@@ -13,6 +13,9 @@
 #include "base/Log.h"
 #include "base/Stopwatch.h"
 #include "client/Client.h"
+#ifdef _WIN32
+#include "common/MouseDiagnostics.h"
+#endif
 #include "deskflow/Clipboard.h"
 #include "deskflow/ClipboardChunk.h"
 #include "deskflow/DeskflowException.h"
@@ -579,6 +582,9 @@ void ServerProxy::enter()
   uint16_t mask;
   uint32_t seqNum;
   ProtocolUtil::readf(m_stream, kMsgCEnter + 4, &x, &y, &seqNum, &mask);
+#ifdef _WIN32
+  LOG_INFO("MouseCheck v3 client enter received seq=%u", seqNum);
+#endif
   LOG_VERBOSE("recv enter, %d,%d %d %04x", x, y, seqNum, mask);
 
   // discard old compressed mouse motion, if any
@@ -762,6 +768,11 @@ void ServerProxy::mouseMove()
 
   // note if we should ignore the move
   ignore = m_ignoreMouse;
+#ifdef _WIN32
+  ++mouseDiagnostics::received;
+  if (ignore)
+    ++mouseDiagnostics::ignored;
+#endif
 
   // compress mouse motion events if more input follows
   if (!ignore && !m_compressMouse && m_stream->isReady()) {
@@ -795,6 +806,11 @@ void ServerProxy::mouseRelativeMove()
 
   // note if we should ignore the move
   ignore = m_ignoreMouse;
+#ifdef _WIN32
+  ++mouseDiagnostics::received;
+  if (ignore)
+    ++mouseDiagnostics::ignored;
+#endif
 
   // compress mouse motion events if more input follows
   if (!ignore && !m_compressMouseRelative && m_stream->isReady()) {

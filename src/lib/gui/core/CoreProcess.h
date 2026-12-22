@@ -49,6 +49,7 @@ public:
   void restart();
   void cleanup();
   void applyLogLevel();
+  QString logFilePath() const;
   void clearSettings();
   void retryDaemon();
   bool sendFiles(const QString &peer, const QStringList &paths);

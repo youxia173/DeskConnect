@@ -20,6 +20,7 @@ class LogWidget : public QWidget
 public:
   explicit LogWidget(QWidget *parent = nullptr);
   void appendLine(const QString &msg);
+  QString snapshot() const;
   void findNext(const QString &text);
   void findPrevious(const QString &text);
   void scrollToBottom() const;

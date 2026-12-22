@@ -260,6 +260,13 @@ private:
 
   // the timer used to check for desktop switching
   EventQueueTimer *m_timer = nullptr;
+  void sampleMouseInput(bool flush);
+  ULONGLONG m_inputStart = 0;
+  ULONGLONG m_lastReport = 0;
+  POINT m_previousCursor{};
+  bool m_haveCursor = false;
+  unsigned m_cursorChanges = 0;
+  unsigned m_cursorSamples = 0;
 
   // screen saver stuff
   DWORD m_threadID;

@@ -9,10 +9,14 @@
 #include "common/Settings.h"
 
 #include "gui/Logger.h"
+#include "gui/widgets/LogDock.h"
+#include "gui/widgets/LogWidget.h"
 
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 
 using namespace deskflow::gui;
 
@@ -53,6 +57,48 @@ void LoggerTests::noNewLine()
   Logger::instance()->handleMessage(QtDebugMsg, "stub", "test");
   QCOMPARE(spy.count(), 0);
   QVERIFY(!newLineEmitted);
+}
+
+void LoggerTests::openLogFolder()
+{
+  QTemporaryDir temp;
+  QVERIFY(temp.isValid());
+  const auto folder = temp.filePath(QStringLiteral("日志 #1"));
+  QVERIFY(QDir().mkpath(folder));
+  QSignalSpy spy(this, &LoggerTests::folderOpened);
+  QDesktopServices::setUrlHandler("file", this, "folderOpened");
+  LogDock::openLogFolder(nullptr, folder + "/not-created.log");
+  LogDock::openLogFolder(nullptr, folder);
+  QDesktopServices::unsetUrlHandler("file");
+  QCOMPARE(spy.count(), 2);
+  for (const auto &args : spy)
+    QCOMPARE(args.first().toUrl().toLocalFile(), folder);
+}
+
+void LoggerTests::saveLogAs()
+{
+  QTemporaryDir temp;
+  QVERIFY(temp.isValid());
+  QFile source(temp.filePath("source.log"));
+  QVERIFY(source.open(QIODevice::WriteOnly));
+  const QByteArray bytes = QByteArray(600000, 'x') + "\r\n末尾";
+  QCOMPARE(source.write(bytes), bytes.size());
+  source.close();
+  QFile copy(temp.filePath("日志 副本.log"));
+  QVERIFY(LogDock::exportLog(source.fileName(), copy.fileName(), true, {}).isEmpty());
+  QVERIFY(copy.open(QIODevice::ReadOnly));
+  QCOMPARE(copy.readAll(), bytes);
+  copy.close();
+  LogWidget widget;
+  widget.appendLine("尚未显示");
+  const auto panel = widget.snapshot().toUtf8();
+  QCOMPARE(panel, QByteArray("尚未显示"));
+  QVERIFY(!LogDock::exportLog(source.fileName(), source.fileName(), false, panel).isEmpty());
+  QVERIFY(LogDock::exportLog(source.fileName(), copy.fileName(), false, panel).isEmpty());
+  QVERIFY(copy.open(QIODevice::ReadOnly));
+  QCOMPARE(copy.readAll(), panel);
+  QVERIFY(source.open(QIODevice::ReadOnly));
+  QCOMPARE(source.readAll(), bytes);
 }
 
 QTEST_MAIN(LoggerTests)

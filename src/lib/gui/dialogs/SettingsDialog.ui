@@ -635,6 +635,9 @@
              </item>
              <item>
               <widget class="QPushButton" name="btnBrowseLog">
+               <property name="toolTip">
+                <string>Save log file to...</string>
+               </property>
                <property name="enabled">
                 <bool>true</bool>
                </property>
@@ -652,10 +655,24 @@
                </property>
               </widget>
              </item>
+             <item>
+              <widget class="QPushButton" name="btnOpenLogFolder">
+               <property name="text">
+                <string>Open log folder</string>
+               </property>
+              </widget>
+             </item>
             </layout>
            </widget>
           </item>
          </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btnSaveLogAs">
+         <property name="text">
+          <string>Save log as...</string>
+         </property>
         </widget>
        </item>
        <item>

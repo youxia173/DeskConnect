@@ -32,6 +32,7 @@ public:
 
 Q_SIGNALS:
   void requestRemoveAllSettings();
+  void requestSaveLog();
 
 protected:
   void changeEvent(QEvent *e) override;

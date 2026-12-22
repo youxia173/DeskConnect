@@ -12,6 +12,9 @@
 
 #include "base/IEventQueue.h"
 #include "base/Log.h"
+#ifdef _WIN32
+#include "common/MouseDiagnostics.h"
+#endif
 #include "deskflow/AppUtil.h"
 #include "deskflow/DeskflowException.h"
 #include "deskflow/IPlatformScreen.h"
@@ -535,6 +538,10 @@ void Server::switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forSc
 
   LOG_INFO("switch from \"%s\" to \"%s\" at %d,%d", getName(m_active).c_str(), getName(dst).c_str(), x, y);
 
+#ifdef _WIN32
+  const auto exitSide = m_active == m_primaryClient && dst == m_switchScreen && !forScreensaver
+                            ? m_switchDir : Direction::NoDirection;
+#endif
   // stop waiting to switch
   stopSwitch();
 
@@ -597,6 +604,9 @@ void Server::switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forSc
 
     // enter new screen
     m_active->enter(x, y, m_seqNum, m_primaryClient->getToggleMask(), forScreensaver);
+#ifdef _WIN32
+    m_edgeReturn.enter(exitSide);
+#endif
 
     if (m_enableClipboard) {
       // PRIMARY before CLIPBOARD: Windows/macOS have one system clipboard;
@@ -899,6 +909,11 @@ bool Server::isSwitchOkay(
 )
 {
   LOG_VERBOSE("try to leave \"%s\" on %s", getName(m_active).c_str(), Config::dirName(dir));
+#ifdef _WIN32
+  ++mouseDiagnostics::edgeHits;
+  mouseDiagnostics::direction = Config::dirName(dir);
+  mouseDiagnostics::decision = newScreen ? "allow" : "no-neighbor";
+#endif
 
   // is there a neighbor?
   if (newScreen == nullptr) {
@@ -928,6 +943,9 @@ bool Server::isSwitchOkay(
       // fast enough.  prepare for second tap.
       preventSwitch = true;
       startSwitchTwoTap();
+#ifdef _WIN32
+      mouseDiagnostics::decision = "wait-second-tap";
+#endif
     } else {
       // got second tap
       allowSwitch = true;
@@ -940,6 +958,9 @@ bool Server::isSwitchOkay(
       startSwitchWait(x, y);
     }
     preventSwitch = true;
+#ifdef _WIN32
+    mouseDiagnostics::decision = "wait-delay";
+#endif
   }
 
   // are we in a locked corner?  first check if screen has the option set
@@ -961,6 +982,9 @@ bool Server::isSwitchOkay(
     if ((getCorner(m_active, xActive, yActive, size) & corners) != 0) {
       // yep, no switching
       LOG_VERBOSE("locked in corner");
+#ifdef _WIN32
+      mouseDiagnostics::decision = "locked-corner";
+#endif
       preventSwitch = true;
       stopSwitch();
     }
@@ -969,6 +993,9 @@ bool Server::isSwitchOkay(
   // ignore if mouse is locked to screen and don't try to switch later
   if (!preventSwitch && isLockedToScreen()) {
     LOG_VERBOSE("locked to screen");
+#ifdef _WIN32
+    mouseDiagnostics::decision = "locked-screen";
+#endif
     preventSwitch = true;
     stopSwitch();
   }
@@ -2087,6 +2114,9 @@ void Server::onMouseMoveSecondary(int32_t dx, int32_t dy)
       dir = Bottom;
     } else {
       // we haven't left the screen
+#ifdef _WIN32
+      m_edgeReturn.observe(m_x - ax, m_y - ay, aw, ah);
+#endif
       newScreen = m_active;
       jump = false;
 
@@ -2129,6 +2159,14 @@ void Server::onMouseMoveSecondary(int32_t dx, int32_t dy)
 
     // try to switch screen.  get the neighbor.
     newScreen = mapToNeighbor(m_active, dir, m_x, m_y);
+#ifdef _WIN32
+    if (newScreen == m_primaryClient && m_edgeReturn.blocks(dir)) {
+      if (m_edgeReturn.firstReport())
+        LOG_INFO("MouseCheck: suppressed immediate return seq=%u edge=%s", m_seqNum, Config::dirName(dir));
+      jump = false;
+      break;
+    }
+#endif
 
     // see if we should switch
     if (!isSwitchOkay(newScreen, dir, m_x, m_y, xc, yc)) {

@@ -51,6 +51,15 @@ add_library(${target} STATIC
   MainWindow.cpp
   MainWindow.h
   MainWindow.ui
+  capture/Capture.cpp
+  capture/Capture.h
+  capture/WindowTargets.cpp
+  capture/WindowTargets.h
+  capture/Canvas.cpp
+  capture/Canvas.h
+  capture/ToolIcons.h
+  capture/Shortcuts.cpp
+  capture/Shortcuts.h
   Messages.cpp
   Messages.h
   ScreenSetupModel.cpp
@@ -167,4 +176,15 @@ endif()
 if(WIN32)
   target_sources(${target} PRIVATE core/DirectEthernetAddress.cpp core/DirectEthernetAddress.h)
   target_link_libraries(${target} PUBLIC wlanapi dwmapi shell32 iphlpapi ws2_32)
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_libraries(gui PRIVATE Qt6::DBus)
+endif()
+
+if(BUILD_X11_SUPPORT AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(CAPTURE_XCB REQUIRED IMPORTED_TARGET xcb)
+  target_link_libraries(gui PRIVATE PkgConfig::CAPTURE_XCB)
+  target_compile_definitions(gui PRIVATE DC_CAPTURE_X11)
 endif()

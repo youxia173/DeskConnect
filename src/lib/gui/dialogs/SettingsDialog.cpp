@@ -22,6 +22,7 @@
 #include "gui/core/NetworkMonitor.h"
 #include "gui/core/LinuxLoginSession.h"
 #include "gui/widgets/KeySequenceWidget.h"
+#include "gui/widgets/LogDock.h"
 #include "gui/widgets/SettingsDialogButtonBox.h"
 
 #include <QComboBox>
@@ -151,6 +152,10 @@ void SettingsDialog::initConnections() const
   connect(ui->comboTlsKeyLength, &QComboBox::currentIndexChanged, this, &SettingsDialog::updateRequestedKeySize);
   connect(ui->btnTlsCertPath, &QPushButton::clicked, this, &SettingsDialog::browseCertificatePath);
   connect(ui->btnBrowseLog, &QPushButton::clicked, this, &SettingsDialog::browseLogPath);
+  connect(ui->btnSaveLogAs, &QPushButton::clicked, this, &SettingsDialog::requestSaveLog);
+  connect(ui->btnOpenLogFolder, &QPushButton::clicked, this, [this] {
+    LogDock::openLogFolder(ui->btnOpenLogFolder, ui->lineLogFilename->text());
+  });
   connect(ui->btnBrowseFileTransferDir, &QPushButton::clicked, this, &SettingsDialog::browseFileTransferDir);
   connect(ui->btnAddFirewallRule, &QPushButton::clicked, this, &SettingsDialog::addFirewallRules);
   connect(ui->btnDefaultXorg, &QPushButton::clicked, this, &SettingsDialog::configureXorgLogin);

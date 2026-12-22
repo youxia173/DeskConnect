@@ -673,6 +673,18 @@ KeyID MSWindowsKeyState::mapKeyFromEvent(WPARAM charAndVirtKey, LPARAM info, Key
     id = static_cast<KeyID>(wc) & 0xffffu;
   }
 
+  // Report mapping inconsistencies without logging the character or the scan code.
+  const auto letter = id >= 'a' && id <= 'z' ? id - 'a' + 'A' : id;
+  if ((info & 0xc0000000u) == 0 && vkCode >= 'A' && vkCode <= 'Z' && letter >= 'A' && letter <= 'Z' &&
+      letter != vkCode) {
+    static thread_local ULONGLONG nextWarning = 0;
+    const auto now = GetTickCount64();
+    if (now >= nextWarning) {
+      LOG_WARN("KeyCheck server: Windows virtual key differs from translated letter; check active layout or remapping");
+      nextWarning = now + 10000;
+    }
+  }
+
   // set modifier mask
   if (maskOut != nullptr) {
     KeyModifierMask active = getActiveModifiers();

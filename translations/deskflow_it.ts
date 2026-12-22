@@ -416,6 +416,46 @@ Share one keyboard and mouse across multiple computers on your network.
         <source>Attach to window</source>
         <translation>Allega alla finestra</translation>
     </message>
+    <message>
+        <source>Open log folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Please set the log file path first.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cannot open log folder: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save log as...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose a different file to avoid overwriting the active log.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>There are no log entries to save.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not read the entire log. Please try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save log panel as...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Log files (*.log *.txt)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Log saved to %1</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>LogLevel</name>
@@ -871,6 +911,179 @@ This computer: %1</source>
         <source>Direct Ethernet needs a connected wired adapter without an Internet or LAN connection. The available wired adapter is already connected to a network, or no cable is connected.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>蓝牙直连</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>请先停止当前连接，再修改蓝牙设置。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>蓝牙直连…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>目标已断开或重新连接，请重新选择。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>收件设备已离线，请重新选择。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>蓝牙直连目前仅支持键鼠，请关闭蓝牙直连后使用网络传输文件。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>蓝牙直连：%1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>通过蓝牙传输键鼠，无需 IP 地址。配置入口：编辑 → 蓝牙直连。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>请先在“编辑 → 蓝牙直连”中关闭蓝牙直连。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>副机直传不可用：请检查证书、接收目录和局域网地址。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>多机控制台</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>屏幕布局</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>屏幕布局…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>连接与角色设置…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>发送文件</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>选择文件…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>取消直传</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>接收设备</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>剪贴板</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>文本与图片</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>沿用主机与副机的同步设置</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>同步设置…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>控制台</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>连接设置</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>副机文件直传</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>接受来自 %1 的 %2 个文件（%3 字节）？
+%4</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1  ·  %2    /    %3    /    %4</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>服务端</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>客户端</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>蓝牙 · 仅键鼠</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>IP 局域网</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>服务运行中</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>未运行</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>请选择在线设备</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1（主机）</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1（副机）</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>键鼠焦点</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>已配置 · 离线</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>本机 · 服务端</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>在线副机</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>本机 · 客户端</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>在线主机</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>可直传副机</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>MouseLocatorBinding</name>
@@ -1013,6 +1226,113 @@ This computer: %1</source>
         <source>Unnamed</source>
         <extracomment>Used as the hostname. Translation may not contain spaces</extracomment>
         <translation>Senzanome</translation>
+    </message>
+</context>
+<context>
+    <name>PeerFiles</name>
+    <message>
+        <source>直传不可用：会话超时，请重新发送</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>局域网会话已结束</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>设备已离线或身份已变更</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>直连已断开，任务未完成</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>直传不可用：%1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>对端身份与在线设备不一致</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>目标不可用或另一任务正在运行</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>只能选择本机普通文件</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>名称重复、不兼容或文件超过大小/数量限制</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>正在连接 %1，等待对方接受…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>控制消息过长</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>直连协议或会话凭据不匹配</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>对方拒绝接收</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>正在直传给 %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>对方已校验并保存文件</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>已拒收</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>无法创建接收目录</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>无法创建独立接收目录</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>已接受，等待文件数据</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>源文件已变化或无法打开</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>读取或发送失败</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>无法创建接收文件</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>写入接收目录失败</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>文件校验或落盘失败</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>已接收到 %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>直传已取消</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -1194,6 +1514,18 @@ This computer: %1</source>
     </message>
     <message>
         <source>Could not find %1 next to the application.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>蓝牙本地端口无效。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>无法为蓝牙会话读取或创建服务端配置。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>无法保存蓝牙会话配置。</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -1905,6 +2237,18 @@ You may need to restart the connection if it was blocked before.</source>
         <source>Helper exited with code %1.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Neon</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open log folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save log as...</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>SettingsDialogButtonBox</name>
@@ -2007,6 +2351,21 @@ You may need to restart the connection if it was blocked before.</source>
     </message>
 </context>
 <context>
+    <name>deskflow::gui::CoreProcess</name>
+    <message>
+        <source>蓝牙直连需要桌面进程模式，请在偏好设置中更改。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>蓝牙直连与网线直连不能同时启用。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>蓝牙直连需要启用 TLS 加密和证书指纹验证。</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>deskflow::gui::EthernetBeacon</name>
     <message>
         <source>The Linux ip command was not found.</source>
@@ -2042,6 +2401,151 @@ You may need to restart the connection if it was blocked before.</source>
     </message>
     <message>
         <source>Could not start the Ethernet address setup command.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>deskflow::gui::bluetooth::Dialog</name>
+    <message>
+        <source>蓝牙直连（实验功能）</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>两台电脑都需要运行支持蓝牙直连的 DeskConnect，并先在系统蓝牙设置中完成配对。
+两端填写对方的蓝牙地址，一端选服务端，另一端选客户端；服务端仍按原来的方式排列屏幕。
+首次连接需要核对并接受对方的证书指纹。连接后移动到屏幕边缘即可切换。
+此模式仅传键鼠，暂不共享剪切板或文件；需要桌面进程模式，不能同时启用网线直连。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>启用蓝牙直连</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>对方电脑的蓝牙地址（不是 IP 地址）：</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>查找附近电脑</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>本机蓝牙：%1  %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>未检测到蓝牙适配器，请检查系统设置。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>正在扫描，请让对方电脑在系统蓝牙设置中保持可发现…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>扫描完成。选择已配对的电脑，或手动输入对方显示的蓝牙地址。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>当前构建没有蓝牙模块，可关闭已保存的蓝牙配置以恢复网络连接。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>当前构建没有蓝牙模块。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>请输入有效的对方蓝牙地址，例如 AA:BB:CC:DD:EE:FF。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>请先取消主窗口中的网线直连。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>请先在偏好设置中选择桌面进程模式，再启用蓝牙直连。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>请先在偏好设置中启用 TLS 加密和证书指纹验证。</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>deskflow::gui::bluetooth::Transport</name>
+    <message>
+        <source>正在连接蓝牙设备 %1…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>没有可用的蓝牙适配器，请先打开系统蓝牙。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>请填写另一台电脑的蓝牙地址。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>请先在操作系统的蓝牙设置中将两台电脑配对，再启动蓝牙直连。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>蓝牙服务错误 %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>无法注册蓝牙服务（错误 %1）。请检查系统蓝牙服务及适配器。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>蓝牙服务已启动，等待已配对设备 %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>蓝牙通道已准备，目标 %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>蓝牙连接已断开：%1；键鼠连接已释放，等待重新连接。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>本机核心连接关闭</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>设备离线或蓝牙关闭</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>蓝牙通道已连接，正在进行 DeskConnect TLS 身份验证。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>蓝牙发送队列异常</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>蓝牙接收队列超过上限</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>蓝牙协议版本不兼容或数据帧无效</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>本机核心未及时接收蓝牙数据</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>连接超时</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>超过 3 秒未收到蓝牙响应</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>当前构建未启用蓝牙直连支持。</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

@@ -116,19 +116,19 @@ inline QPalette darkPalette()
 inline QPalette neonPalette()
 {
   auto p = darkPalette();
-  p.setColor(QPalette::Window, QColor("#091314"));
-  p.setColor(QPalette::WindowText, QColor("#edf2fc"));
-  p.setColor(QPalette::Base, QColor("#0b1b1b"));
-  p.setColor(QPalette::AlternateBase, QColor("#102321"));
-  p.setColor(QPalette::Text, QColor("#edf2fc"));
-  p.setColor(QPalette::Button, QColor("#132d2a"));
-  p.setColor(QPalette::ButtonText, QColor("#edf2fc"));
-  p.setColor(QPalette::Highlight, QColor("#77e4db"));
-  p.setColor(QPalette::HighlightedText, QColor("#091314"));
-  p.setColor(QPalette::Link, QColor("#77e4db"));
+  p.setColor(QPalette::Window, QColor("#0d0e12"));
+  p.setColor(QPalette::WindowText, QColor("#edf0f7"));
+  p.setColor(QPalette::Base, QColor("#0f1015"));
+  p.setColor(QPalette::AlternateBase, QColor("#191b22"));
+  p.setColor(QPalette::Text, QColor("#edf0f7"));
+  p.setColor(QPalette::Button, QColor("#22252e"));
+  p.setColor(QPalette::ButtonText, QColor("#edf0f7"));
+  p.setColor(QPalette::Highlight, QColor("#81caff"));
+  p.setColor(QPalette::HighlightedText, QColor("#0d0e12"));
+  p.setColor(QPalette::Link, QColor("#81caff"));
   p.setColor(QPalette::LinkVisited, QColor("#c9baff"));
-  p.setColor(QPalette::ToolTipBase, QColor("#19332f"));
-  p.setColor(QPalette::ToolTipText, QColor("#edf2fc"));
+  p.setColor(QPalette::ToolTipBase, QColor("#252832"));
+  p.setColor(QPalette::ToolTipText, QColor("#edf0f7"));
   return p;
 }
 
@@ -154,7 +154,20 @@ inline QString consoleStyle(const QString &id)
       "QComboBox:focus, QPushButton:focus { outline:2px solid %6; outline-offset:-2px; }"
   );
   if (id == QStringLiteral("neon"))
-    return sheet.arg("#070f10", "#0a1717", "#d5eee8", "#102725", "#537d74", "#69e4d3", "#151a25", "#ac97ff");
+    return sheet.arg("#0d0e12", "#17191f", "#edf0f7", "#22252e", "#464c5c", "#81caff", "#24243a", "#ae9aff") +
+           QStringLiteral(
+               "QCheckBox::indicator:unchecked, QRadioButton::indicator:unchecked {"
+               " width:12px; height:12px; background:#101116; border:1px solid #818b9f; }"
+               "QCheckBox::indicator:unchecked { border-radius:3px; }"
+               "QRadioButton::indicator:unchecked { border-radius:7px; }"
+               "QCheckBox::indicator:unchecked:hover, QRadioButton::indicator:unchecked:hover { border-color:#81caff; }"
+               "QTabWidget#mainTabs::pane { background:#14151a; border:1px solid #30333d; }"
+               "QTabWidget#mainTabs QTabBar::tab { background:#101116; color:#a9afbd; padding:6px 14px;"
+               " border-bottom:2px solid transparent; }"
+               "QTabWidget#mainTabs QTabBar::tab:hover { background:#1c1e26; color:#edf0f7; }"
+               "QTabWidget#mainTabs QTabBar::tab:selected { background:#191b22; color:#90d2ff;"
+               " border-bottom-color:#75c6ff; }"
+           );
   if (id == QStringLiteral("dark"))
     return sheet.arg("#272a30", "#30343b", "#e4e9ef", "#3b424b", "#74818e", "#a9c9dd", "#384553", "#b4cce0");
   return sheet.arg("#f3f7f8", "#ffffff", "#19323c", "#edf4f6", "#829ca5", "#176278", "#e0eef3", "#366c89");

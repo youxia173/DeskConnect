@@ -21,6 +21,7 @@ class FileTail : public QObject
 public:
   explicit FileTail(const QString &filePath, QObject *parent = nullptr);
   void setWatchedFile(const QString &filePath);
+  QString filePath() const { return m_file.fileName(); }
 
 Q_SIGNALS:
   void newLine(const QString &line);

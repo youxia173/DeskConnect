@@ -869,6 +869,13 @@ QString CoreProcess::correctedAddress(const QString &address) const
   return wrapIpv6(address.simplified());
 }
 
+QString CoreProcess::logFilePath() const
+{
+  if (m_daemonFileTail && Settings::value(Settings::Core::ProcessMode).value<ProcessMode>() == ProcessMode::Service)
+    return m_daemonFileTail->filePath();
+  return Settings::value(Settings::Log::File).toString();
+}
+
 void CoreProcess::setupDaemonLogTail(const QString &logPath)
 {
   qDebug() << "daemon log path:" << logPath;

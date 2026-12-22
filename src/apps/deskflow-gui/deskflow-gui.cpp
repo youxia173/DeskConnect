@@ -41,6 +41,12 @@
 #include <QMessageBox>
 #include <QSharedMemory>
 #include <QTimer>
+#ifdef Q_OS_WIN
+#include <QDir>
+#include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#endif
 
 #if defined(Q_OS_MACOS)
 #include <Carbon/Carbon.h>
@@ -135,6 +141,10 @@ int main(int argc, char *argv[])
   parser.addOption(versionOption);
   parser.addOption(resetOption);
   parser.addOption(sendFileOption);
+#ifdef Q_OS_LINUX
+  parser.addOption(QCommandLineOption("snip", "Select and annotate a screenshot"));
+  parser.addOption(QCommandLineOption("pin-image", "Pin the clipboard image"));
+#endif
   parser.parse(QCoreApplication::arguments());
 
   if (!parser.errorText().isEmpty()) {
@@ -165,6 +175,25 @@ int main(int argc, char *argv[])
   if (sharedMemory.attach())
     sharedMemory.detach();
 
+#ifdef Q_OS_WIN
+  else if (app.arguments().size() == 1 && !IsUserAnAdmin() && Settings::value("startup/runAsAdmin").toBool()) {
+    // Only relaunch a normal interactive startup. Never forward shell arguments.
+    const auto exe = QDir::toNativeSeparators(app.applicationFilePath()).toStdWString();
+    const auto dir = QDir::toNativeSeparators(app.applicationDirPath()).toStdWString();
+    SHELLEXECUTEINFOW info{};
+    info.cbSize = sizeof(info);
+    info.fMask = SEE_MASK_NOASYNC;
+    info.lpVerb = L"runas";
+    info.lpFile = exe.c_str();
+    info.lpDirectory = dir.c_str();
+    info.nShow = SW_SHOWNORMAL;
+    if (ShellExecuteExW(&info))
+      return s_exitSuccess;
+    qWarning() << "Administrator startup declined or failed, continuing normally:" << GetLastError();
+    app.setProperty("adminStartupDeclined", true);
+  }
+#endif
+
   // If we can create 1 byte of SHM we are the only instance
   if (!sharedMemory.create(1)) {
     // Talk to the running instance (raise window and/or send files)
@@ -174,6 +203,14 @@ int main(int argc, char *argv[])
       QMessageBox::information(nullptr, kAppName, QObject::tr("%1 is already running").arg(kAppName));
       return s_exitDuplicate;
     }
+#ifdef Q_OS_LINUX
+    if (parser.isSet("snip") || parser.isSet("pin-image")) {
+      socket.write(parser.isSet("snip") ? "SNIP\n" : "PIN_IMAGE\n");
+      socket.waitForBytesWritten(2000);
+      socket.disconnectFromServer();
+      return 0;
+    }
+#endif
     if (sendFilePaths.isEmpty()) {
       socket.write("SHOW\n");
     } else {
@@ -225,6 +262,13 @@ int main(int argc, char *argv[])
   MainWindow mainWindow;
   applyAppTheme();
   mainWindow.open();
+#ifdef Q_OS_LINUX
+  if (parser.isSet("snip") || parser.isSet("pin-image")) {
+    QTimer::singleShot(400, &mainWindow, [&mainWindow, pin = !parser.isSet("snip")] {
+      Q_EMIT mainWindow.captureRequested(pin);
+    });
+  }
+#endif
 
   if (!sendFilePaths.isEmpty()) {
     QTimer::singleShot(400, &mainWindow, [&mainWindow, sendFilePaths]() { mainWindow.sendFilesFromPaths(sendFilePaths); });

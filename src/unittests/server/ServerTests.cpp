@@ -6,6 +6,7 @@
  */
 
 #include "ServerTests.h"
+#include "server/EdgeReturnGuard.h"
 
 #include "arch/Arch.h"
 #include "base/EventQueue.h"
@@ -87,6 +88,24 @@ void ServerTests::clientCloseQueuesMessageWithoutWaitingForPeer()
   QVERIFY(!stream->waitedForPeer);
   QVERIFY(!stream->closed);
   QCOMPARE(stream->output, QByteArray(kMsgCClose));
+}
+
+void ServerTests::immediateEdgeReturn()
+{
+  using enum Direction;
+  using namespace std::chrono_literals;
+  EdgeReturnGuard guard;
+  const auto start = EdgeReturnGuard::Clock::now();
+  for (auto [from, back] : {std::pair{Left, Right}, {Right, Left}, {Top, Bottom}, {Bottom, Top}}) {
+    guard.enter(from, start);
+    QVERIFY(guard.blocks(back, start + 5ms));
+    QVERIFY(!guard.blocks(from, start + 5ms));
+    QVERIFY(!guard.blocks(back, start + 100ms));
+    guard.observe(30, 30, 100, 100);
+    QVERIFY(!guard.blocks(back, start + 15ms));
+  }
+  guard.enter(NoDirection, start);
+  QVERIFY(!guard.blocks(Left, start));
 }
 
 QTEST_MAIN(ServerTests)

@@ -6,6 +6,7 @@
 #include "ui_MainWindow.h"
 #include "widgets/FileTransferProgressPanel.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QGridLayout>
 #include <QFrame>
@@ -116,6 +117,7 @@ void MainWindow::setupConsole()
   m_peerFiles = new PeerFiles(this);
   auto *connectionPage = takeCentralWidget();
   auto *tabs = new QTabWidget(this);
+  tabs->setObjectName("mainTabs");
   auto *scroll = new QScrollArea(tabs);
   scroll->setFrameShape(QFrame::NoFrame);
   scroll->setWidgetResizable(true);
@@ -196,6 +198,7 @@ void MainWindow::setupConsole()
   layout->addLayout(footer);
   tabs->addTab(scroll, tr("控制台"));
   tabs->addTab(connectionPage, tr("连接设置"));
+  tabs->setCurrentWidget(connectionPage);
   auto *appearance = new QWidget(tabs);
   auto *appearanceLayout = new QHBoxLayout(appearance);
   appearanceLayout->setContentsMargins(4, 0, 6, 0);
@@ -215,6 +218,18 @@ void MainWindow::setupConsole()
       theme->setCurrentIndex(theme->findData(deskflow::gui::themeId()));
   });
   connect(Settings::instance(), &Settings::settingsWritableChanged, theme, &QWidget::setEnabled);
+#ifdef Q_OS_WIN
+  auto *admin = new QCheckBox(tr("以管理员身份启动"), appearance);
+  admin->setToolTip(tr("下次启动 DeskConnect 时请求管理员权限，取消授权将以普通权限运行。"));
+  admin->setChecked(Settings::value("startup/runAsAdmin").toBool());
+  admin->setEnabled(Settings::isWritable());
+  connect(Settings::instance(), &Settings::settingsWritableChanged, admin, &QWidget::setEnabled);
+  connect(admin, &QCheckBox::toggled, this, [](bool checked) {
+    Settings::setValue("startup/runAsAdmin", checked);
+  });
+  appearanceLayout->addWidget(admin);
+  appearanceLayout->addSpacing(12);
+#endif
   appearanceLayout->addWidget(themeLabel);
   appearanceLayout->addWidget(theme);
   tabs->setCornerWidget(appearance, Qt::TopRightCorner);

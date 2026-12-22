@@ -13,6 +13,7 @@
 #include "arch/win32/XArchWindows.h"
 #include "base/IEventQueue.h"
 #include "base/Log.h"
+#include "common/MouseDiagnostics.h"
 #include "base/TMethodJob.h"
 #include "client/Client.h"
 #include "common/Constants.h"
@@ -273,14 +274,14 @@ bool MSWindowsScreen::canLeave()
   if (!getThisCursorPos(&pos)) {
     // prevent screen leave when cursor position is not available; if unable to get cursor position,
     // screen will become inaccessible if the cursor leaves the screen.
-    LOG_DEBUG("unable to leave screen, cursor position not available");
+    LOG_INFO("MouseCheck v3 leave blocked: cursor unavailable");
     return false;
   }
 
   // Primary only: while a fullscreen app owns the display, keep input on this PC.
   if (m_isPrimary && Settings::value(Settings::Server::Win32DisableShareOnFullscreen).toBool() &&
       isForegroundFullscreen()) {
-    LOG_DEBUG("unable to leave screen, foreground window is fullscreen");
+    LOG_INFO("MouseCheck v3 leave blocked: fullscreen");
     return false;
   }
 
@@ -1377,6 +1378,7 @@ bool MSWindowsScreen::onMouseMove(int32_t mx, int32_t my)
 
   if (m_isOnScreen) {
     // motion on primary screen
+    ++mouseDiagnostics::localMoves;
     sendEvent(EventTypes::PrimaryScreenMotionOnPrimary, MotionInfo::alloc(m_xCursor, m_yCursor));
   } else {
     // Controlling another screen: warp back to the leave-edge park point (not the
@@ -1387,9 +1389,11 @@ bool MSWindowsScreen::onMouseMove(int32_t mx, int32_t my)
     // Drop warp artifacts. Park is at an edge so use a fixed bound, not center-to-edge.
     static const int32_t kMaxDelta = 100;
     if (x > kMaxDelta || x < -kMaxDelta || y > kMaxDelta || y < -kMaxDelta) {
+      ++mouseDiagnostics::dropped;
       LOG_DEBUG("dropped bogus delta motion: %+d,%+d", x, y);
     } else {
       // send motion
+      ++mouseDiagnostics::remoteMoves;
       sendEvent(EventTypes::PrimaryScreenMotionOnSecondary, MotionInfo::alloc(x, y));
     }
   }

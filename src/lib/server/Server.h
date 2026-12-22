@@ -21,6 +21,7 @@
 #include "filetransfer/TransferProgress.h"
 #include "server/AndroidRecovery.h"
 #include "server/Config.h"
+#include "server/EdgeReturnGuard.h"
 #include <QJsonObject>
 
 #include <climits>
@@ -483,6 +484,9 @@ private:
   // common state for screen switch tests.  all tests are always
   // trying to reach the same screen in the same direction.
   Direction m_switchDir = Direction::NoDirection;
+#ifdef _WIN32
+  EdgeReturnGuard m_edgeReturn;
+#endif
 
   bool m_switchTwoTapEngaged = false;
   bool m_switchTwoTapArmed = false;

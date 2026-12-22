@@ -9,6 +9,7 @@
 #include "base/Log.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <iterator>
 #include <list>
@@ -825,6 +826,20 @@ void KeyState::fakeKeyDown(KeyID id, KeyModifierMask mask, KeyButton serverID, c
     return;
   }
 
+#ifdef _WIN32
+  // On Windows m_client is the destination virtual key. Non-QWERTY layouts can
+  // intentionally differ, so only diagnose and never override the mapping.
+  const auto letter = id >= 'a' && id <= 'z' ? id - 'a' + 'A' : id;
+  const auto vk = keyItem->m_client;
+  if (letter >= 'A' && letter <= 'Z' && vk >= 'A' && vk <= 'Z' && letter != vk) {
+    static thread_local auto nextWarning = std::chrono::steady_clock::time_point{};
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= nextWarning) {
+      LOG_WARN("KeyCheck client: received letter differs from mapped Windows virtual key; check active layout");
+      nextWarning = now + std::chrono::seconds(10);
+    }
+  }
+#endif
   auto localID = (KeyButton)(keyItem->m_button & kButtonMask);
   updateModifierKeyState(localID, oldActiveModifiers, m_activeModifiers);
   if (localID != 0) {

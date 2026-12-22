@@ -58,6 +58,14 @@ void LogWidget::appendLine(const QString &msg)
     m_flushTimer.start();
 }
 
+QString LogWidget::snapshot() const
+{
+  auto text = m_textLog->toPlainText();
+  if (!text.isEmpty() && !m_pending.isEmpty())
+    text += QLatin1Char('\n');
+  return text + m_pending.join(QLatin1Char('\n'));
+}
+
 void LogWidget::showEvent(QShowEvent *event)
 {
   QWidget::showEvent(event);

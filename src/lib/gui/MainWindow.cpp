@@ -8,6 +8,7 @@
  */
 
 #include "MainWindow.h"
+#include "capture/Capture.h"
 #include "peer/PeerFiles.h"
 #include "ui_MainWindow.h"
 
@@ -688,6 +689,7 @@ void MainWindow::openSettings()
   auto dialog = SettingsDialog(this, m_serverConfig);
 
   connect(&dialog, &SettingsDialog::requestRemoveAllSettings, this, &MainWindow::clearSettings, Qt::UniqueConnection);
+  connect(&dialog, &SettingsDialog::requestSaveLog, m_logDock->saveAction(), &QAction::trigger);
   if (dialog.exec() == QDialog::Accepted) {
     Settings::save();
     if (dialog.savedThemeOnly())
@@ -913,6 +915,18 @@ void MainWindow::createMenuBar()
   m_menuEdit->addAction(m_actionBluetooth);
 
   m_menuView->addAction(m_logDock->toggleViewAction());
+  m_menuView->addAction(m_logDock->folderAction());
+  m_menuView->addAction(m_logDock->saveAction());
+  connect(m_logDock->saveAction(), &QAction::triggered, this, [this] {
+    auto *dialog = QApplication::activeModalWidget();
+    const bool service = Settings::value(Settings::Core::ProcessMode).value<Settings::ProcessMode>() ==
+                         Settings::ProcessMode::Service;
+    m_logDock->saveLogAs(dialog ? dialog : this, m_coreProcess.logFilePath(),
+                         service || Settings::value(Settings::Log::ToFile).toBool());
+  });
+  connect(m_logDock->folderAction(), &QAction::triggered, this, [this] {
+    LogDock::openLogFolder(this, m_coreProcess.logFilePath());
+  });
 
   m_menuHelp->addAction(m_actionAbout);
   m_menuHelp->addAction(m_actionShowHelp);
@@ -937,6 +951,15 @@ void MainWindow::setupTrayIcon()
   trayMenu->insertSeparator(m_actionMinimize);
   trayMenu->insertSeparator(m_actionTrayQuit);
   m_trayIcon->setContextMenu(trayMenu);
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+  auto *captureTools = new capture::Capture(this, trayMenu, m_actionMinimize);
+#ifdef Q_OS_LINUX
+  connect(this, &MainWindow::captureRequested, captureTools,
+          [captureTools](bool pinClipboard) { captureTools->trigger(pinClipboard ? 1 : 0); });
+#else
+  Q_UNUSED(captureTools);
+#endif
+#endif
 
   setTrayIcon();
   m_trayIcon->show();
@@ -1554,6 +1577,12 @@ void MainWindow::onDuplicateInstanceConnected()
   connect(socket, &QLocalSocket::readyRead, this, [this, socket = QPointer<QLocalSocket>(socket)]() {
     while (socket && socket->canReadLine()) {
       const QString line = QString::fromUtf8(socket->readLine()).trimmed();
+#ifdef Q_OS_LINUX
+      if (line == "SNIP" || line == "PIN_IMAGE") {
+        Q_EMIT captureRequested(line == "PIN_IMAGE");
+        continue;
+      }
+#endif
       if (line.startsWith(QLatin1String("SENDFILE|"))) {
         const QString path = line.mid(9);
         if (!path.isEmpty()) {

@@ -43,6 +43,13 @@ add_executable(${target} WIN32 MACOSX_BUNDLE
 
 if(WIN32)
   set_target_properties(${target} PROPERTIES OUTPUT_NAME "${CMAKE_PROJECT_PROPER_NAME}")
+  set(EXE_DESCRIPTION "DeskConnect screenshot hotkey helper")
+  configure_file(${CMAKE_SOURCE_DIR}/src/apps/res/windows.rc.in game-key.rc)
+  add_executable(deskconnect-game-key WIN32 ../../lib/gui/capture/GameKey.cpp game-key.rc)
+  set_target_properties(deskconnect-game-key PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+  target_link_libraries(deskconnect-game-key PRIVATE user32)
+  add_dependencies(${target} deskconnect-game-key)
+  install(TARGETS deskconnect-game-key RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 target_link_libraries(

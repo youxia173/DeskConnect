@@ -14,6 +14,11 @@ private Q_SLOTS:
   void initTestCase();
   void newLine();
   void noNewLine();
+  void openLogFolder();
+  void saveLogAs();
+
+Q_SIGNALS:
+  void folderOpened(const QUrl &url);
 
 private:
   inline static const QString m_settingsPath = QStringLiteral("tmp/test");

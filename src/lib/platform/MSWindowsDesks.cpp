@@ -12,6 +12,7 @@
 #include "base/IEventQueue.h"
 #include "base/IJob.h"
 #include "base/Log.h"
+#include "common/MouseDiagnostics.h"
 #include "base/TMethodJob.h"
 #include "deskflow/IScreenSaver.h"
 #include "deskflow/ScreenException.h"
@@ -81,6 +82,33 @@
 // enable; <unused>
 #define DESKFLOW_MSG_FAKE_INPUT DESKFLOW_HOOK_LAST_MSG + 12
 
+static void submitDesktopInput(INPUT &input)
+{
+  // Record delivery failures without logging key codes or pointer coordinates.
+  static thread_local ULONGLONG lastWarning = 0;
+  static thread_local bool reportedFailure = false;
+  SetLastError(ERROR_SUCCESS);
+  const bool delivered = SendInput(1, &input, sizeof(input)) == 1;
+  const DWORD error = delivered ? ERROR_SUCCESS : GetLastError();
+  const auto now = GetTickCount64();
+  if (!delivered && (!lastWarning || now - lastWarning >= 5000)) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    LOG_WARN("Windows SendInput failed: type=%lu error=%lu foregroundPid=%lu", input.type, error, pid);
+    lastWarning = now;
+    reportedFailure = true;
+  } else if (delivered && reportedFailure) {
+    LOG_INFO("Windows SendInput recovered");
+    reportedFailure = false;
+  }
+  if (input.type == INPUT_MOUSE && (input.mi.dwFlags & MOUSEEVENTF_MOVE)) {
+    if (delivered)
+      ++mouseDiagnostics::accepted;
+    else
+      ++mouseDiagnostics::rejected;
+  }
+}
+
 static void send_keyboard_input(WORD wVk, WORD wScan, DWORD dwFlags)
 {
   INPUT inp;
@@ -90,7 +118,7 @@ static void send_keyboard_input(WORD wVk, WORD wScan, DWORD dwFlags)
   inp.ki.dwFlags = dwFlags & 0xF;
   inp.ki.time = 0;
   inp.ki.dwExtraInfo = 0;
-  SendInput(1, &inp, sizeof(inp));
+  submitDesktopInput(inp);
 }
 
 static void send_mouse_input(DWORD dwFlags, DWORD dx, DWORD dy, DWORD dwData)
@@ -103,7 +131,7 @@ static void send_mouse_input(DWORD dwFlags, DWORD dx, DWORD dy, DWORD dwData)
   inp.mi.mouseData = dwData;
   inp.mi.time = 0;
   inp.mi.dwExtraInfo = 0;
-  SendInput(1, &inp, sizeof(inp));
+  submitDesktopInput(inp);
 }
 
 //
@@ -139,6 +167,10 @@ MSWindowsDesks::~MSWindowsDesks()
 void MSWindowsDesks::enable()
 {
   m_threadID = GetCurrentThreadId();
+  if (m_isPrimary) {
+    m_inputStart = m_lastReport = GetTickCount64();
+    LOG_INFO("MouseCheck v3 host active for 15 minutes");
+  }
 
   // set the active desk and (re)install the hooks
   checkDesk();
@@ -170,11 +202,16 @@ void MSWindowsDesks::disable()
 
 void MSWindowsDesks::enter()
 {
+  if (!m_isPrimary && !m_inputStart) {
+    m_inputStart = m_lastReport = GetTickCount64();
+    LOG_INFO("MouseCheck v3 client active for 15 minutes");
+  }
   sendMessage(DESKFLOW_MSG_ENTER, 0, 0);
 }
 
 void MSWindowsDesks::leave(HKL keyLayout)
 {
+  sampleMouseInput(true);
   sendMessage(DESKFLOW_MSG_LEAVE, (WPARAM)keyLayout, 0);
 }
 
@@ -302,11 +339,13 @@ void MSWindowsDesks::fakeMouseButton(ButtonID button, bool press)
 
 void MSWindowsDesks::fakeMouseMove(int32_t x, int32_t y) const
 {
+  ++mouseDiagnostics::dispatched;
   sendMessage(DESKFLOW_MSG_FAKE_MOVE, static_cast<WPARAM>(x), static_cast<LPARAM>(y));
 }
 
 void MSWindowsDesks::fakeMouseRelativeMove(int32_t dx, int32_t dy) const
 {
+  ++mouseDiagnostics::dispatched;
   sendMessage(DESKFLOW_MSG_FAKE_REL_MOVE, static_cast<WPARAM>(dx), static_cast<LPARAM>(dy));
 }
 
@@ -351,7 +390,18 @@ bool MSWindowsDesks::restoreRelativeCursorPosition(Desk *desk) const
 void MSWindowsDesks::sendMessage(UINT msg, WPARAM wParam, LPARAM lParam) const
 {
   if (m_activeDesk != nullptr && m_activeDesk->m_window != nullptr) {
-    PostThreadMessage(m_activeDesk->m_threadID, msg, wParam, lParam);
+    // A failed post has no corresponding acknowledgement. Waiting here
+    // would stall the client event loop indefinitely.
+    if (!PostThreadMessage(m_activeDesk->m_threadID, msg, wParam, lParam)) {
+      const auto error = GetLastError();
+      static thread_local ULONGLONG lastWarning = 0;
+      const auto now = GetTickCount64();
+      if (!lastWarning || now - lastWarning >= 5000) {
+        LOG_WARN("Windows desktop message could not be queued: error=%lu", error);
+        lastWarning = now;
+      }
+      return;
+    }
     waitForDesk();
   }
 }
@@ -892,9 +942,49 @@ void MSWindowsDesks::waitForDesk() const
   self->m_deskReady = false;
 }
 
+void MSWindowsDesks::sampleMouseInput(bool flush)
+{
+  if (!m_inputStart)
+    return;
+  const auto now = GetTickCount64();
+  if (now - m_inputStart > 900000)
+    return;
+  if (m_isPrimary) {
+    if (!flush && now - m_lastReport < 3000)
+      return;
+    using namespace mouseDiagnostics;
+    LOG_INFO("MouseCheck v3 host local=%u edge=%u lastDirection=%s lastDecision=%s remote=%u dropped=%u sent=%u",
+             localMoves.exchange(0), edgeHits.exchange(0), direction.exchange("none"), decision.exchange("none"),
+             remoteMoves.exchange(0), dropped.exchange(0), sent.exchange(0));
+    m_lastReport = now;
+    return;
+  }
+  if (!m_isOnScreen)
+    return;
+  POINT cursor{};
+  if (GetCursorPos(&cursor)) {
+    ++m_cursorSamples;
+    if (m_haveCursor && (cursor.x != m_previousCursor.x || cursor.y != m_previousCursor.y))
+      ++m_cursorChanges;
+    m_previousCursor = cursor;
+    m_haveCursor = !flush;
+  }
+  if (!flush && now - m_lastReport < 3000)
+    return;
+  DWORD pid = 0;
+  GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+  using namespace mouseDiagnostics;
+  LOG_INFO("MouseCheck v3 client received=%u ignored=%u dispatched=%u accepted=%u rejected=%u cursorChanges=%u samples=%u foregroundPid=%lu",
+           received.exchange(0), ignored.exchange(0), dispatched.exchange(0), accepted.exchange(0),
+           rejected.exchange(0), m_cursorChanges, m_cursorSamples, pid);
+  m_lastReport = now;
+  m_cursorChanges = m_cursorSamples = 0;
+}
+
 void MSWindowsDesks::handleCheckDesk()
 {
   checkDesk();
+  sampleMouseInput(false);
 
   // also check if screen saver is running if on a modern OS and
   // this is the primary screen.

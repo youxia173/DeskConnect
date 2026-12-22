@@ -20,6 +20,11 @@ public:
   explicit LogDock(QWidget *parent = nullptr);
   void appendLine(const QString &msg);
   void setFloating(bool floating);
+  QAction *folderAction() const { return m_folderAction; }
+  QAction *saveAction() const { return m_saveAction; }
+  void saveLogAs(QWidget *parent, const QString &logFile, bool useFile);
+  static QString exportLog(const QString &source, const QString &target, bool useFile, const QByteArray &panel);
+  static void openLogFolder(QWidget *parent, const QString &logFile);
 
 protected:
   bool eventFilter(QObject *watched, QEvent *event) override;
@@ -27,6 +32,8 @@ protected:
 
 private:
   LogWidget *m_textLog = nullptr;
+  QAction *m_folderAction = nullptr;
+  QAction *m_saveAction = nullptr;
   QPushButton *m_btnClose = nullptr;
   QPushButton *m_btnFloat = nullptr;
   QLabel *m_lblTitle = nullptr;

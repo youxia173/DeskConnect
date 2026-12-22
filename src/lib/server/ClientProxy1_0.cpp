@@ -10,6 +10,7 @@
 
 #include "base/IEventQueue.h"
 #include "base/Log.h"
+#include "common/MouseDiagnostics.h"
 #include "deskflow/DeskflowException.h"
 #include "deskflow/ProtocolUtil.h"
 #include "io/IStream.h"
@@ -227,12 +228,18 @@ void ClientProxy1_0::enter(int32_t xAbs, int32_t yAbs, uint32_t seqNum, KeyModif
 {
   LOG_VERBOSE("send enter to \"%s\", %d,%d %d %04x", getName().c_str(), xAbs, yAbs, seqNum, mask);
   ProtocolUtil::writef(getStream(), kMsgCEnter, xAbs, yAbs, seqNum, mask);
+#ifdef _WIN32
+  LOG_INFO("MouseCheck v3 host enter written seq=%u", seqNum);
+#endif
 }
 
 bool ClientProxy1_0::leave()
 {
   LOG_VERBOSE("send leave to \"%s\"", getName().c_str());
   ProtocolUtil::writef(getStream(), kMsgCLeave);
+#ifdef _WIN32
+  LOG_INFO("MouseCheck v3 host leave written");
+#endif
 
   // we can never prevent the user from leaving
   return true;
@@ -291,6 +298,9 @@ void ClientProxy1_0::mouseMove(int32_t xAbs, int32_t yAbs)
 {
   LOG_VERBOSE("send mouse move to \"%s\" %d,%d", getName().c_str(), xAbs, yAbs);
   ProtocolUtil::writef(getStream(), kMsgDMouseMove, xAbs, yAbs);
+#ifdef _WIN32
+  ++mouseDiagnostics::sent;
+#endif
 }
 
 void ClientProxy1_0::mouseRelativeMove(int32_t, int32_t)
