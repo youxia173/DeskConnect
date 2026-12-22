@@ -1,0 +1,433 @@
+// SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
+#include "WebShare.h"
+#include "ScreenPanel.h"
+#include "SystemAudio.h"
+#include "qr/qrcodegen.hpp"
+#ifdef DC_SHARE_PORTAL
+#include "PortalScreen.h"
+#endif
+#include <QApplication>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QFormLayout>
+#include <QFutureWatcher>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QNetworkInterface>
+#include <QPainter>
+#include <QPushButton>
+#include <QRandomGenerator>
+#include <QSpinBox>
+#include <QVBoxLayout>
+#include <QtConcurrent/QtConcurrentRun>
+
+WebShare::WebShare(QWidget *parent) : QDialog(parent)
+{
+  setWindowTitle(tr("DeskConnect · 网页共享"));
+  resize(650, 470);
+#ifdef Q_OS_LINUX
+  m_wayland = qApp->platformName().startsWith("wayland") || qEnvironmentVariable("XDG_SESSION_TYPE") == "wayland";
+#endif
+  auto *layout = new QVBoxLayout(this);
+  layout->setContentsMargins(20, 18, 20, 18);
+  layout->setSpacing(12);
+  auto *heading = new QLabel(tr("局域网网页共享"));
+  heading->setStyleSheet("font-size:21px;font-weight:bold");
+  layout->addWidget(heading);
+  auto *note = new QLabel(tr("浏览器仅可观看。HTTP 未加密，请仅在可信局域网使用。二维码不含访问码。"));
+  note->setWordWrap(true);
+  layout->addWidget(note);
+  auto *upper = new QHBoxLayout;
+  layout->addLayout(upper);
+  auto *form = new QFormLayout;
+  form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  upper->addLayout(form, 1);
+  m_network = new QComboBox;
+  m_network->setObjectName("webNetwork");
+  m_network->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  m_network->setMinimumContentsLength(16);
+  m_port = new QSpinBox;
+  m_port->setRange(1024, 65535);
+  m_port->setValue(7070);
+  auto *network = new QHBoxLayout;
+  network->addWidget(m_network, 1);
+  network->addWidget(m_port);
+  form->addRow(tr("网卡 / 端口"), network);
+  m_source = new QComboBox;
+  m_source->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  m_source->setMinimumContentsLength(14);
+  m_refresh = new QPushButton(tr("刷新"));
+  auto *source = new QHBoxLayout;
+  source->addWidget(m_source, 1);
+  source->addWidget(m_refresh);
+  form->addRow(tr("共享内容"), source);
+  m_pin = new QLineEdit;
+  m_pin->setObjectName("webPin");
+  m_pin->setMaxLength(16);
+  m_pin->setPlaceholderText(tr("6 至 16 位本次访问码"));
+  newPin();
+  form->addRow(tr("访问码"), m_pin);
+  m_sound = new QCheckBox(tr("共享全部系统声音（不含麦克风）"));
+  form->addRow(m_sound);
+  m_start = new QPushButton(tr("开始网页共享"));
+  m_start->setObjectName("webStart");
+  m_start->setMinimumHeight(36);
+  m_start->setAutoDefault(false);
+  form->addRow(m_start);
+  m_qr = new QLabel(tr("开始后扫码观看"));
+  m_qr->setFixedSize(168, 168);
+  m_qr->setAlignment(Qt::AlignCenter);
+  m_qr->setStyleSheet("border:1px solid #606b7d;border-radius:6px;");
+  upper->addWidget(m_qr);
+  auto *address = new QHBoxLayout;
+  m_url = new QLabel(tr("尚未共享"));
+  m_url->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  m_copy = new QPushButton(tr("复制地址"));
+  m_copy->setEnabled(false);
+  address->addWidget(m_url, 1);
+  address->addWidget(m_copy);
+  layout->addLayout(address);
+  m_state = new QLabel;
+  m_state->setWordWrap(true);
+  m_state->setTextFormat(Qt::PlainText);
+  layout->addWidget(m_state);
+  auto *bottom = new QHBoxLayout;
+  m_list = new QListWidget;
+  m_list->setMaximumHeight(130);
+  bottom->addWidget(m_list, 1);
+  auto *actions = new QVBoxLayout;
+  m_mute = new QPushButton(tr("静音 / 恢复"));
+  m_remove = new QPushButton(tr("移除并阻止该 IP"));
+  actions->addWidget(m_mute);
+  actions->addWidget(m_remove);
+  actions->addStretch();
+  bottom->addLayout(actions);
+  layout->addLayout(bottom);
+  connect(m_refresh, &QPushButton::clicked, this, &WebShare::reload);
+  connect(m_start, &QPushButton::clicked, this, [this] {
+    if (m_running)
+      stop(tr("共享已停止，访问码已刷新"));
+    else
+      start();
+  });
+  connect(m_copy, &QPushButton::clicked, this, [this] { qApp->clipboard()->setText(m_url->text()); });
+  connect(m_list, &QListWidget::currentRowChanged, this, [this](int row) {
+    m_remove->setEnabled(row >= 0);
+    m_mute->setEnabled(row >= 0 && m_sound->isChecked());
+  });
+  connect(m_remove, &QPushButton::clicked, this, [this] {
+    if (const auto *item = m_list->currentItem())
+      m_server.ban(item->data(Qt::UserRole).toULongLong());
+  });
+  connect(m_mute, &QPushButton::clicked, this, [this] {
+    if (const auto *item = m_list->currentItem())
+      m_server.mute(item->data(Qt::UserRole).toULongLong());
+  });
+  connect(&m_server, &WebStream::changed, this, &WebShare::viewers);
+  connect(&m_timer, &QTimer::timeout, this, &WebShare::capture);
+  connect(this, &QDialog::finished, this, [this] { stop(tr("共享已停止")); });
+  for (auto *b : findChildren<QPushButton *>())
+    b->setAutoDefault(false);
+  reload();
+  viewers();
+}
+
+WebShare::~WebShare()
+{
+  m_server.disconnect(this);
+  stop({});
+}
+
+void WebShare::closeEvent(QCloseEvent *event)
+{
+  stop(tr("共享已停止"));
+  QDialog::closeEvent(event);
+}
+
+void WebShare::newPin()
+{
+  m_pin->setText(QString::number(QRandomGenerator::system()->bounded(100000, 1000000)));
+}
+
+QImage WebShare::qr(const QString &url)
+{
+  const auto code = qrcodegen::QrCode::encodeText(url.toLatin1().constData(), qrcodegen::QrCode::Ecc::MEDIUM);
+  const int scale = qMax(1, 160 / (code.getSize() + 8));
+  QImage image((code.getSize() + 8) * scale, (code.getSize() + 8) * scale, QImage::Format_RGB32);
+  image.fill(Qt::white);
+  QPainter p(&image);
+  for (int y = 0; y < code.getSize(); ++y)
+    for (int x = 0; x < code.getSize(); ++x)
+      if (code.getModule(x, y))
+        p.fillRect((x + 4) * scale, (y + 4) * scale, scale, scale, Qt::black);
+  return image;
+}
+
+void WebShare::reload()
+{
+  const auto previous = m_network->currentData();
+  m_network->clear();
+  for (const auto &nic : QNetworkInterface::allInterfaces()) {
+    if (!nic.flags().testFlag(QNetworkInterface::IsRunning) || nic.flags().testFlag(QNetworkInterface::IsLoopBack))
+      continue;
+    for (const auto &entry : nic.addressEntries()) {
+      auto ip = entry.ip();
+      if (ip.protocol() != QAbstractSocket::IPv4Protocol || (!ip.isPrivateUse() && !ip.isLinkLocal()) ||
+          entry.prefixLength() <= 0)
+        continue;
+      m_network->addItem(nic.humanReadableName() + " · " + ip.toString(), ip.toString());
+      m_network->setItemData(m_network->count() - 1, entry.prefixLength(), Qt::UserRole + 1);
+    }
+  }
+  if (m_network->findData(previous) >= 0)
+    m_network->setCurrentIndex(m_network->findData(previous));
+  m_source->clear();
+  m_monitors.clear();
+  m_windows.clear();
+  if (m_wayland) {
+    m_source->addItem(tr("由系统选择显示器或窗口"));
+  } else {
+    for (auto *screen : qApp->screens()) {
+      m_monitors.append(screen);
+      m_source->addItem(tr("显示器 %1 · %2").arg(m_monitors.size()).arg(screen->name()));
+    }
+    m_windows = WindowSource::list();
+    for (const auto &w : std::as_const(m_windows))
+      m_source->addItem(tr("窗口 · %1").arg(w.title.left(72)));
+  }
+  m_start->setEnabled(m_network->count() && m_source->count());
+  m_state->setText(
+      m_network->count() ? tr("可同时观看的设备上限为 8 台") : tr("未找到可用的局域网网卡，请检查网络后刷新。")
+  );
+}
+
+void WebShare::start()
+{
+  const auto pin = m_pin->text().trimmed();
+  if (pin.size() < 6 || pin.toUtf8().size() > 64) {
+    m_state->setText(tr("请设置至少 6 位的访问码。"));
+    return;
+  }
+  m_pin->setText(pin);
+  m_running = true;
+  m_source->setEnabled(false);
+  m_network->setEnabled(false);
+  m_refresh->setEnabled(false);
+  m_pin->setReadOnly(true);
+  m_port->setEnabled(false);
+  m_sound->setEnabled(false);
+  m_start->setText(tr("停止网页共享"));
+  if (m_wayland) {
+#ifdef DC_SHARE_PORTAL
+    m_portal = new PortalScreen(this);
+    connect(m_portal, &PortalScreen::opened, this, &WebShare::listen);
+    connect(m_portal, &PortalScreen::failed, this, [this] { stop(tr("系统未授权或已结束共享")); });
+    m_state->setText(tr("请在系统弹窗中选择一个共享源。"));
+    m_portal->start(false, true);
+#else
+    stop(tr("当前构建未启用 Wayland 采集"));
+#endif
+    return;
+  }
+  const auto index = m_source->currentIndex();
+  m_window = {};
+  m_screen.clear();
+  if (index >= 0 && index < m_monitors.size())
+    m_screen = m_monitors.at(index);
+  else
+    m_window = m_windows.value(index - m_monitors.size());
+  if (!m_screen && !m_window.id) {
+    stop(tr("共享源已消失，请刷新"));
+    return;
+  }
+  listen();
+}
+
+void WebShare::listen()
+{
+  if (!m_running)
+    return;
+  const QHostAddress ip(m_network->currentData().toString());
+  if (!m_server.start(
+          ip, m_network->currentData(Qt::UserRole + 1).toInt(), quint16(m_port->value()), m_pin->text().toUtf8()
+      )) {
+    stop(tr("无法监听该地址或端口，请刷新网卡或更换端口"));
+    return;
+  }
+  m_url->setText(m_server.url());
+  m_copy->setEnabled(true);
+  m_qr->setPixmap(QPixmap::fromImage(qr(m_server.url())));
+  m_banner = new QDialog(nullptr, Qt::Tool | Qt::WindowStaysOnTopHint);
+  m_banner->setWindowTitle("DeskConnect");
+  auto *row = new QHBoxLayout(m_banner);
+  auto *label = new QLabel;
+  label->setObjectName("viewerCount");
+  row->addWidget(label);
+  auto *end = new QPushButton(tr("停止网页共享"));
+  row->addWidget(end);
+  connect(end, &QPushButton::clicked, m_banner, &QDialog::reject);
+  connect(m_banner, &QDialog::finished, this, [this] { stop(tr("共享已结束")); });
+  m_banner->move(qApp->primaryScreen()->availableGeometry().topLeft() + QPoint(20, 20));
+  m_banner->show();
+  m_pin->deselect();
+  m_timer.start(120);
+  status();
+}
+
+void WebShare::stop(const QString &message)
+{
+  if (!m_running)
+    return;
+  m_running = false;
+  m_busy = false;
+  ++m_generation;
+  m_timer.stop();
+  m_server.stop();
+  if (m_audio) {
+    delete m_audio;
+    m_audio = nullptr;
+  }
+#ifdef DC_SHARE_PORTAL
+  if (m_portal) {
+    m_portal->disconnect(this);
+    m_portal->deleteLater();
+    m_portal = nullptr;
+  }
+#endif
+  if (m_banner) {
+    m_banner->disconnect(this);
+    m_banner->hide();
+    m_banner->deleteLater();
+    m_banner.clear();
+  }
+  m_network->setEnabled(true);
+  m_source->setEnabled(true);
+  m_refresh->setEnabled(true);
+  m_port->setEnabled(true);
+  m_pin->setReadOnly(false);
+  m_pin->setEchoMode(QLineEdit::Normal);
+  newPin();
+  m_sound->setEnabled(true);
+  m_start->setText(tr("开始网页共享"));
+  m_url->setText(tr("尚未共享"));
+  m_copy->setEnabled(false);
+  m_qr->setText(tr("开始后扫码观看"));
+  m_state->setText(message);
+}
+
+void WebShare::status()
+{
+  const auto text =
+      tr("网页共享中 · %1 / 8 人 · %2").arg(m_server.count()).arg(m_sound->isChecked() ? tr("系统声音") : tr("仅画面"));
+  m_state->setText(text);
+  if (m_banner) {
+    m_banner->findChild<QLabel *>("viewerCount")->setText(text);
+    m_banner->adjustSize();
+  }
+}
+
+void WebShare::viewers()
+{
+  const auto previous = m_list->currentItem() ? m_list->currentItem()->data(Qt::UserRole).toULongLong() : 0;
+  m_list->clear();
+  m_mute->setEnabled(false);
+  m_remove->setEnabled(false);
+  for (const auto &viewer : m_server.viewers()) {
+    auto *item = new QListWidgetItem(
+        QString("#%1   %2   %3").arg(viewer.id).arg(viewer.address, viewer.muted ? tr("已静音") : QString()), m_list
+    );
+    item->setData(Qt::UserRole, viewer.id);
+    if (viewer.id == previous)
+      m_list->setCurrentItem(item);
+  }
+  if (!m_running)
+    return;
+  if (m_server.count())
+    m_pin->setEchoMode(QLineEdit::Password);
+  status();
+  if (!m_server.count()) {
+    if (m_audio) {
+      delete m_audio;
+      m_audio = nullptr;
+    }
+    return;
+  }
+  m_server.broadcast('S', QByteArray(1, char(m_sound->isChecked())));
+  if (m_sound->isChecked() && !m_audio) {
+    m_audio = new SystemAudio;
+    connect(
+        m_audio, &SystemAudio::samples, this,
+        [this](const QByteArray &pcm) {
+          if (sender() == m_audio && m_audio) {
+            m_audio->consumed();
+            m_server.broadcast('A', pcm);
+          }
+        },
+        Qt::QueuedConnection
+    );
+    connect(
+        m_audio, &SystemAudio::failed, this,
+        [this] {
+          if (!m_audio || sender() != m_audio)
+            return;
+          m_sound->setChecked(false);
+          m_server.broadcast('S', QByteArray(1, 0));
+          status();
+          m_state->setText(tr("无法采集系统声音，已继续共享画面。请检查默认播放设备。"));
+        },
+        Qt::QueuedConnection
+    );
+    m_audio->start();
+  }
+}
+
+void WebShare::capture()
+{
+  if (!m_server.count() || m_busy)
+    return;
+  QImage image;
+#ifdef DC_SHARE_PORTAL
+  if (m_portal) {
+    image = m_portal->frame();
+    if (image.isNull())
+      return;
+  } else
+#endif
+      if (m_screen) {
+    const auto bounds = m_screen->geometry();
+    image = m_screen->grabWindow(0, 0, 0, bounds.width(), bounds.height()).toImage();
+    if (!image.isNull() && bounds.contains(QCursor::pos())) {
+      QPainter p(&image);
+      p.setRenderHint(QPainter::Antialiasing);
+      p.setPen(QPen(Qt::black, 3));
+      p.drawEllipse(QCursor::pos() - bounds.topLeft(), 7, 7);
+      p.setPen(QPen(Qt::white, 1.5));
+      p.drawEllipse(QCursor::pos() - bounds.topLeft(), 7, 7);
+    }
+  }
+  if (image.isNull() && !m_window.id) {
+    stop(tr("显示器不可用，已停止共享"));
+    return;
+  }
+  m_busy = true;
+  auto *job = new QFutureWatcher<QByteArray>(this);
+  connect(job, &QFutureWatcherBase::finished, this, [this, job, generation = m_generation] {
+    job->deleteLater();
+    if (generation != m_generation || !m_running)
+      return;
+    m_busy = false;
+    const auto data = job->result();
+    if (data.isEmpty()) {
+      stop(tr("无法采集所选内容，窗口可能已关闭、最小化或不支持捕获。"));
+      return;
+    }
+    m_timer.setInterval(qBound(100, int(data.size() * m_server.count() / 4096), 1000));
+    m_server.broadcast('F', data);
+  });
+  job->setFuture(QtConcurrent::run([image, window = m_window] {
+    return ScreenPanel::encode(window.id ? window.grab() : image);
+  }));
+}

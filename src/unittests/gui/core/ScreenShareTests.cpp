@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "common/Settings.h"
+#include "gui/share/WebShare.h"
 #include "gui/share/ScreenPanel.h"
 #include "net/SecureUtils.h"
 #include <QApplication>
+#include <QComboBox>
+#include <QLineEdit>
+#include <QSpinBox>
 #include <QBuffer>
 #include <QJsonDocument>
 #include <QNetworkInterface>
@@ -15,6 +19,109 @@ class ScreenShareTests : public QObject
 {
   Q_OBJECT
 private Q_SLOTS:
+  void webDialog()
+  {
+    if (qApp->platformName() != "offscreen")
+      return;
+    WebShare dialog(nullptr);
+    auto network = dialog.findChild<QComboBox *>("webNetwork");
+    auto pin = dialog.findChild<QLineEdit *>("webPin");
+    auto start = dialog.findChild<QPushButton *>("webStart");
+    auto port = dialog.findChild<QSpinBox *>();
+    QVERIFY(network && pin && start && port);
+    QCOMPARE(pin->text().size(), 6);
+    pin->setText("abcdef");
+    network->clear();
+    network->addItem("test", "127.0.0.1");
+    network->setItemData(0, 8, Qt::UserRole + 1);
+    QTcpServer reserve;
+    QVERIFY(reserve.listen(QHostAddress::LocalHost, 0));
+    port->setValue(reserve.serverPort());
+    reserve.close();
+    start->setEnabled(true);
+    dialog.show();
+    start->click();
+    QVERIFY(!network->isEnabled());
+    QTcpSocket s;
+    s.connectToHost(QHostAddress::LocalHost, port->value());
+    QVERIFY(s.waitForConnected(2000));
+    s.write("GET / HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(port->value()) + "\r\n\r\n");
+    QTRY_VERIFY(s.peek(16384).contains("</html>"));
+    const auto page = s.readAll();
+    QVERIFY(page.contains("200 OK"));
+    QVERIFY(!page.contains("abcdef"));
+    dialog.close();
+    QVERIFY(network->isEnabled());
+    QVERIFY(pin->text() != "abcdef");
+    QVERIFY(reserve.listen(QHostAddress::LocalHost, port->value()));
+  }
+
+  void webAccess()
+  {
+    WebStream server;
+    QVERIFY(!server.start(QHostAddress::AnyIPv4, 8, 0, "123456"));
+    QVERIFY(server.start(QHostAddress::LocalHost, 8, 0, "123456"));
+    auto join = [&](QTcpSocket &s, QByteArray code) {
+      s.connectToHost(QHostAddress::LocalHost, server.serverPort());
+      QVERIFY(s.waitForConnected(2000));
+      s.write("POST /watch HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(server.serverPort()) +
+              "\r\nX-DeskConnect: view\r\nContent-Length: 6\r\n\r\n" + code);
+      QTRY_VERIFY(s.bytesAvailable() > 0);
+    };
+    QTcpSocket invalid, a, b, blocked;
+    join(invalid, "000000");
+    QVERIFY(invalid.readAll().contains("401 Unauthorized"));
+    QCOMPARE(server.count(), 0);
+    join(a, "123456");
+    QCOMPARE(server.count(), 1);
+    const auto first = server.viewers().first().id;
+    join(b, "123456");
+    QCOMPARE(server.count(), 2);
+    server.mute(first);
+    server.broadcast('A', "sound");
+    server.broadcast('F', "image");
+    QTRY_VERIFY(a.peek(4096).contains("image") && b.peek(4096).contains("image"));
+    QVERIFY(!a.readAll().contains("sound"));
+    QVERIFY(b.readAll().contains("sound"));
+    server.ban(first);
+    QTRY_COMPARE(server.count(), 0);
+    join(blocked, "123456");
+    QVERIFY(blocked.readAll().contains("403 Forbidden"));
+    server.stop();
+    QVERIFY(server.start(QHostAddress::LocalHost, 8, 0, "123456"));
+    for (int i = 0; i < 7; ++i) {
+      QTcpSocket attempt;
+      join(attempt, "000000");
+      QVERIFY(attempt.readAll().contains(i < 6 ? "401 Unauthorized" : "429 Too Many Requests"));
+    }
+  }
+
+  // Optional loopback fixture for browser tests. Never reads the desktop or audio devices.
+  void webFixture()
+  {
+    const auto dir = qEnvironmentVariable("DC_WEB_TEST_DIR");
+    if (dir.isEmpty())
+      return;
+    WebStream server;
+    QVERIFY(server.start(QHostAddress::LocalHost, 8, 0, "123456"));
+    QImage image(640, 360, QImage::Format_RGB32);
+    image.fill(Qt::blue);
+    auto frame = ScreenPanel::encode(image);
+    QVERIFY(WebShare::qr(server.url()).save(dir + "/qr.png"));
+    QFile file(dir + "/url.txt");
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(server.url().toUtf8());
+    file.close();
+    QTimer timer;
+    connect(&timer, &QTimer::timeout, this, [&] {
+      server.broadcast('S', QByteArray(1, 1));
+      server.broadcast('F', frame);
+      server.broadcast('A', QByteArray(3840, 0));
+    });
+    timer.start(100);
+    QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(dir + "/done"), 60000);
+  }
+
   void coordinates()
   {
     const auto r = ScreenView::fit({1920, 1080}, {0, 40, 800, 600});

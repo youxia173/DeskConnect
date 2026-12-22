@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
+#pragma once
+// Self contained: the viewer also works over a direct cable with no internet access.
+inline constexpr char webViewerPage[] = R"HTML(<!doctype html>
+<!--
+ * QR Code generator library (C++)
+ *
+ * Copyright (c) Project Nayuki. (MIT License)
+ * https://www.nayuki.io/page/qr-code-generator-library
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of
+ * this software and associated documentation files (the "Software"), to deal in
+ * the Software without restriction, including without limitation the rights to
+ * use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+ * the Software, and to permit persons to whom the Software is furnished to do so,
+ * subject to the following conditions:
+ * - The above copyright notice and this permission notice shall be included in
+ *   all copies or substantial portions of the Software.
+ * - The Software is provided "as is", without warranty of any kind, express or
+ *   implied, including but not limited to the warranties of merchantability,
+ *   fitness for a particular purpose and noninfringement. In no event shall the
+ *   authors or copyright holders be liable for any claim, damages or other
+ *   liability, whether in an action of contract, tort or otherwise, arising from,
+ *   out of or in connection with the Software or the use or other dealings in the
+ *   Software.
+ -->
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>DeskConnect · 屏幕共享</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d0e12;color:#edf0f7;font:15px system-ui,sans-serif}
+main{display:flex;flex-direction:column;height:100vh;height:100dvh;background:#0d0e12}
+header,footer{display:flex;align-items:center;gap:12px;padding:12px 4vw;background:#17191f}
+header{border-bottom:1px solid #30333d}b{font-size:18px;letter-spacing:.3px}
+#state{margin-left:auto;font-size:13px;color:#90d2ff}section{display:grid;place-items:center;flex:1;min-height:0;overflow:auto}
+form{width:min(90%,370px);background:#191b22;padding:26px;border:1px solid #30333d;border-radius:16px}
+h1{margin:0 0 8px;font-size:22px}p{color:#b0b8c9;margin:6px 0 18px;line-height:1.6}
+input,button{font:inherit;border:1px solid #454955;border-radius:8px;background:#262932;color:inherit;padding:10px 15px}
+input{width:100%;background:#101116;font-size:18px;letter-spacing:3px}button{cursor:pointer}
+form button{display:block;width:100%;background:#81caff;color:#0b1821;font-weight:600;margin-top:16px}
+button:disabled{opacity:.55}footer{justify-content:center;flex-wrap:wrap;gap:8px;padding:8px}
+canvas{width:100%;height:100%;object-fit:contain;background:#050507;min-height:0;flex:1}
+[hidden]{display:none!important}#msg{color:#ffbeae;min-height:18px;font-size:13px;margin-top:10px}
+@media(max-width:500px){header{font-size:13px}button{padding:8px 12px}b{font-size:16px}}
+</style></head>
+<body><main id="page"><header><b>DeskConnect</b><span>屏幕共享</span><span id="state">仅观看</span></header>
+<section id="entry"><form id="join"><h1>加入屏幕共享</h1><p>请输入共享方提供的本次访问码</p>
+<input id="code" type="password" placeholder="访问码" aria-label="访问码" required maxlength="64" autocomplete="off">
+<button id="go">开始观看</button><div role="alert" id="msg"></div></form></section>
+<canvas id="video" hidden></canvas>
+<footer id="bar" hidden><button id="sound">开启声音</button><button id="full">全屏</button><button id="leave">退出观看</button></footer>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), canvas=$('video'), ctx=canvas.getContext('2d');
+let controller=null, audio=null, nextTime=0, latest=null, drawing=false;
+async function render(token){
+ if(drawing)return;
+ drawing=true;
+ try{
+  while(latest && controller===token){
+   const blob=new Blob([latest],{type:'image/jpeg'});latest=null;
+   let bitmap,url;
+   try{
+    if(window.createImageBitmap)bitmap=await createImageBitmap(blob);
+    else{url=URL.createObjectURL(blob);bitmap=new Image();bitmap.src=url;await bitmap.decode()}
+    if(controller!==token)return;
+    if(canvas.width!==bitmap.width||canvas.height!==bitmap.height){canvas.width=bitmap.width;canvas.height=bitmap.height}
+    ctx.drawImage(bitmap,0,0);$('state').textContent=bitmap.width+' × '+bitmap.height;
+   }finally{if(bitmap&&bitmap.close)bitmap.close();if(url)URL.revokeObjectURL(url)}
+  }
+ }catch(e){if(controller===token)end('画面解码失败')}finally{drawing=false}
+}
+function play(data){
+ if(!audio||audio.state!=='running'||data.length%4)return;
+ const frames=data.length/4, pcm=new DataView(data.buffer,data.byteOffset,data.length);
+ if(nextTime>audio.currentTime+.35)return;
+ const buf=audio.createBuffer(2,frames,48000);
+ for(let c=0;c<2;c++){
+  const dst=buf.getChannelData(c);
+  for(let i=0;i<frames;i++)dst[i]=pcm.getInt16(i*4+c*2,true)/32768;
+ }
+ const src=audio.createBufferSource();src.buffer=buf;src.connect(audio.destination);
+ nextTime=Math.max(audio.currentTime+.035,nextTime);src.start(nextTime);nextTime+=buf.duration;
+}
+function silent(){if(audio)audio.close();audio=null;nextTime=0;$('sound').textContent='开启声音'}
+function end(message){
+ if(controller)controller.abort();controller=null;silent();latest=null;
+ canvas.width=1;canvas.hidden=true;$('bar').hidden=true;$('entry').hidden=false;
+ $('msg').textContent=message;$('go').disabled=false;$('state').textContent='仅观看';
+}
+$('leave').onclick=()=>end('已退出观看');
+window.addEventListener('pagehide',()=>end(''));
+$('sound').onclick=async()=>{
+ if(audio){silent();return}
+ try{audio=new (window.AudioContext||window.webkitAudioContext)();await audio.resume();$('sound').textContent='静音'}
+ catch(e){silent();$('sound').textContent='声音不可用'}
+};
+$('full').onclick=async()=>{
+ try{
+  if(document.fullscreenElement)await document.exitFullscreen();
+  else if($('page').requestFullscreen)await $('page').requestFullscreen();
+  else document.querySelector('header').hidden=!document.querySelector('header').hidden;
+ }catch(e){document.querySelector('header').hidden=!document.querySelector('header').hidden}
+};
+document.onfullscreenchange=()=>{$('full').textContent=document.fullscreenElement?'退出全屏':'全屏'};
+$('join').onsubmit=async event=>{
+ event.preventDefault();if(controller)return;
+ const token=controller=new AbortController();$('go').disabled=true;$('msg').textContent='正在连接…';
+ try{
+  const resp=await fetch('/watch',{method:'POST',headers:{'X-DeskConnect':'view'},body:$('code').value,signal:token.signal,cache:'no-store'});
+  if(controller!==token)return;
+  if(!resp.ok){end(({401:'访问码错误',403:'此设备本次无法加入',429:'请一分钟后重试',503:'观看人数已满'})[resp.status]||'连接失败');return}
+  $('code').value='';$('entry').hidden=true;canvas.hidden=false;$('bar').hidden=false;$('state').textContent='正在等待画面';
+  const reader=resp.body.getReader();let buffer=new Uint8Array(0);
+  for(;;){
+   const {done,value}=await reader.read();if(done||controller!==token)break;
+   const joined=new Uint8Array(buffer.length+value.length);joined.set(buffer);joined.set(value,buffer.length);buffer=joined;
+   while(buffer.length>=5){
+    const size=new DataView(buffer.buffer,buffer.byteOffset,5).getUint32(1);
+    if(size>2097152)throw Error();
+    if(buffer.length<size+5)break;
+    const data=buffer.subarray(5,size+5);
+    if(buffer[0]===70){latest=data;render(token)}
+    else if(buffer[0]===65)play(data);
+    else if(buffer[0]===83){$('sound').hidden=!data[0];if(!data[0])silent()}
+    buffer=buffer.subarray(5+size);
+   }
+  }
+ }catch(e){}
+ if(controller===token)end('共享已结束或连接中断');
+};
+</script></body></html>)HTML";

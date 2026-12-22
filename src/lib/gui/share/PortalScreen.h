@@ -11,7 +11,7 @@ class PortalScreen final : public QObject
 public:
   explicit PortalScreen(QObject *parent);
   ~PortalScreen() override;
-  void start(bool control);
+  void start(bool control, bool allowWindow = false);
   QImage frame();
   void input(char type, int a, int b);
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "ScreenPanel.h"
+#include "WebShare.h"
 #ifdef DC_SHARE_PORTAL
 #include "PortalScreen.h"
 #endif
@@ -28,7 +29,19 @@ ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
   layout->addStretch();
   auto *title = new QLabel(tr("屏幕共享"));
   title->setStyleSheet("font-size:22px;font-weight:bold");
-  layout->addWidget(title);
+  auto *header = new QHBoxLayout;
+  header->addWidget(title);
+  header->addStretch();
+  auto *browser = new QPushButton(tr("网页共享…"));
+  header->addWidget(browser);
+  layout->addLayout(header);
+  connect(browser, &QPushButton::clicked, this, [this] {
+    if (!m_web)
+      m_web = new WebShare(this);
+    m_web->showNormal();
+    m_web->raise();
+    m_web->activateWindow();
+  });
   auto *hint =
       new QLabel(tr("双方选择彼此。共享端先点「共享本机主屏」，查看端在 60 秒内点「查看对方」。仅限当前加密连接。"));
   hint->setWordWrap(true);

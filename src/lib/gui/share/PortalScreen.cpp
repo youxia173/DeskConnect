@@ -58,7 +58,7 @@ PortalScreen::~PortalScreen()
     g_signal_handlers_disconnect_by_data(m->session, this);
 }
 
-void PortalScreen::start(bool control)
+void PortalScreen::start(bool control, bool allowWindow)
 {
   m->control = control;
   if (!gst_init_check(nullptr, nullptr, nullptr)) {
@@ -105,7 +105,7 @@ void PortalScreen::start(bool control)
     );
   } else {
     xdp_portal_create_screencast_session(
-        m->portal, XDP_OUTPUT_MONITOR, XDP_SCREENCAST_FLAG_NONE, XDP_CURSOR_MODE_EMBEDDED, XDP_PERSIST_MODE_NONE,
+        m->portal, allowWindow ? static_cast<XdpOutputType>(XDP_OUTPUT_MONITOR | XDP_OUTPUT_WINDOW) : XDP_OUTPUT_MONITOR, XDP_SCREENCAST_FLAG_NONE, XDP_CURSOR_MODE_EMBEDDED, XDP_PERSIST_MODE_NONE,
         nullptr, m->cancel, created, new Guard(this)
     );
   }

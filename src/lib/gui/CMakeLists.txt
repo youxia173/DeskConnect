@@ -52,6 +52,17 @@ add_library(${target} STATIC
   MainWindow.cpp
   MainWindow.h
   MainWindow.ui
+  share/qr/qrcodegen.cpp
+  share/qr/qrcodegen.hpp
+  share/WebStream.cpp
+  share/WebStream.h
+  share/WebViewer.h
+  share/WebShare.cpp
+  share/WebShare.h
+  share/WindowSource.cpp
+  share/WindowSource.h
+  share/SystemAudio.cpp
+  share/SystemAudio.h
   share/ScreenPanel.h
   share/ScreenPanel.cpp
   share/ScreenView.h
@@ -185,7 +196,7 @@ endif()
 
 if(WIN32)
   target_sources(${target} PRIVATE core/DirectEthernetAddress.cpp core/DirectEthernetAddress.h)
-  target_link_libraries(${target} PUBLIC wlanapi dwmapi shell32 iphlpapi ws2_32)
+  target_link_libraries(${target} PUBLIC wlanapi dwmapi shell32 iphlpapi ws2_32 ole32 user32 gdi32)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -206,4 +217,9 @@ if(BUILD_X11_SUPPORT AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   pkg_check_modules(CAPTURE_XCB REQUIRED IMPORTED_TARGET xcb)
   target_link_libraries(gui PRIVATE PkgConfig::CAPTURE_XCB Xtst X11)
   target_compile_definitions(gui PRIVATE DC_CAPTURE_X11)
+  pkg_check_modules(WEB_XCOMPOSITE QUIET IMPORTED_TARGET xcb-composite)
+  if(WEB_XCOMPOSITE_FOUND)
+    target_link_libraries(gui PRIVATE PkgConfig::WEB_XCOMPOSITE)
+    target_compile_definitions(gui PRIVATE DC_WEB_XCOMPOSITE)
+  endif()
 endif()

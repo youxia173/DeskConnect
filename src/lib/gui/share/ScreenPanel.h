@@ -35,6 +35,7 @@ private:
   void refresh();
   QJsonObject m_routes, m_route;
   QString m_target;
+  class WebShare *m_web = nullptr;
   QComboBox *m_devices;
   QLabel *m_status;
   QPushButton *m_share, *m_watch, *m_stop;
