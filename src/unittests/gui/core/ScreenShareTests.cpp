@@ -80,7 +80,7 @@ private Q_SLOTS:
       s.connectToHost(QHostAddress::LocalHost, server.serverPort());
       QVERIFY(s.waitForConnected(2000));
       s.write("POST /watch HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(server.serverPort()) +
-              "\r\nX-DeskConnect: view\r\nContent-Length: 6\r\n\r\n" + code);
+              "\r\nX-DeskConnect: view\r\nContent-Length: " + QByteArray::number(code.size()) + "\r\n\r\n" + code);
       QTRY_VERIFY(s.bytesAvailable() > 0);
     };
     QTcpSocket invalid, a, b, blocked;
@@ -90,7 +90,9 @@ private Q_SLOTS:
     join(a, "123456");
     QCOMPARE(server.count(), 1);
     const auto first = server.viewers().first().id;
-    join(b, "123456");
+    const auto ticket = server.invitation().section("#join=", 1).toLatin1();
+    QCOMPARE(ticket.size(), 32);
+    join(b, ticket);
     QCOMPARE(server.count(), 2);
     server.mute(first);
     server.broadcast('A', "sound");
@@ -103,8 +105,12 @@ private Q_SLOTS:
     join(blocked, "123456");
     QVERIFY(blocked.readAll().contains("403 Forbidden"));
     server.stop();
+    QVERIFY(server.invitation().isEmpty());
     QVERIFY(server.start(QHostAddress::LocalHost, 8, 0, "123456"));
-    for (int i = 0; i < 7; ++i) {
+    QTcpSocket expired;
+    join(expired, ticket);
+    QVERIFY(expired.readAll().contains("401 Unauthorized"));
+    for (int i = 1; i < 7; ++i) {
       QTcpSocket attempt;
       join(attempt, "000000");
       QVERIFY(attempt.readAll().contains(i < 6 ? "401 Unauthorized" : "429 Too Many Requests"));
@@ -126,6 +132,10 @@ private Q_SLOTS:
     QFile file(dir + "/url.txt");
     QVERIFY(file.open(QIODevice::WriteOnly));
     file.write(server.url().toUtf8());
+    file.close();
+    file.setFileName(dir + "/invite.txt");
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(server.invitation().toUtf8());
     file.close();
     QTimer timer;
     connect(&timer, &QTimer::timeout, this, [&] {

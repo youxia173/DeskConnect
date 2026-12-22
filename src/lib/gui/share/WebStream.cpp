@@ -3,6 +3,7 @@
 #include "WebViewer.h"
 #include <QNetworkProxy>
 #include <QTimer>
+#include <QUuid>
 #include <QtEndian>
 
 namespace {
@@ -55,12 +56,18 @@ bool WebStream::start(QHostAddress ip, int prefix, quint16 port, const QByteArra
   m_clock.start();
   m_prefix = prefix;
   m_pin = pin;
+  m_ticket = QUuid::createUuid().toRfc4122().toHex();
   return true;
 }
 
 QString WebStream::url() const
 {
   return QStringLiteral("http://%1:%2").arg(serverAddress().toString()).arg(serverPort());
+}
+
+QString WebStream::invitation() const
+{
+  return isListening() ? url() + QStringLiteral("/#join=") + QString::fromLatin1(m_ticket) : QString();
 }
 
 void WebStream::remove(QTcpSocket *s)
@@ -84,6 +91,7 @@ void WebStream::stop()
   m_failures.clear();
   m_blocked.clear();
   m_pin.clear();
+  m_ticket.clear();
   Q_EMIT changed();
 }
 
@@ -143,7 +151,8 @@ void WebStream::request(QTcpSocket *s)
     history.removeFirst();
   if (history.size() >= 6)
     return reply(s, "429 Too Many Requests");
-  if (request.mid(end + 4) != m_pin) {
+  const auto credential = request.mid(end + 4);
+  if (credential != m_pin && credential != m_ticket) {
     history.append(now);
     return reply(s, "401 Unauthorized");
   }

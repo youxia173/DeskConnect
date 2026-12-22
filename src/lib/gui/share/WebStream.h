@@ -15,6 +15,7 @@ public:
   bool start(QHostAddress ip, int prefix, quint16 port, const QByteArray &pin);
   void stop();
   QString url() const;
+  QString invitation() const;
   struct Viewer
   {
     quint64 id;
@@ -45,6 +46,6 @@ private:
   QHash<QString, QList<qint64>> m_failures;
   QElapsedTimer m_clock;
   int m_prefix = 0;
-  QByteArray m_pin;
+  QByteArray m_pin, m_ticket;
   quint64 m_next = 1;
 };

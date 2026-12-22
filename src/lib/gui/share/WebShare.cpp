@@ -37,7 +37,7 @@ WebShare::WebShare(QWidget *parent) : QDialog(parent)
   auto *heading = new QLabel(tr("局域网网页共享"));
   heading->setStyleSheet("font-size:21px;font-weight:bold");
   layout->addWidget(heading);
-  auto *note = new QLabel(tr("浏览器仅可观看。HTTP 未加密，请仅在可信局域网使用。二维码不含访问码。"));
+  auto *note = new QLabel(tr("浏览器仅可观看。HTTP 未加密，请仅在可信局域网使用。扫码需输入访问码，复制的链接可直接观看，请勿转发。"));
   note->setWordWrap(true);
   layout->addWidget(note);
   auto *upper = new QHBoxLayout;
@@ -85,7 +85,8 @@ WebShare::WebShare(QWidget *parent) : QDialog(parent)
   auto *address = new QHBoxLayout;
   m_url = new QLabel(tr("尚未共享"));
   m_url->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  m_copy = new QPushButton(tr("复制地址"));
+  m_copy = new QPushButton(tr("复制免输码链接"));
+  m_copy->setToolTip(tr("获得链接的人可直接观看，剪贴板同步可能将链接发到其他设备。停止共享后链接失效。"));
   m_copy->setEnabled(false);
   address->addWidget(m_url, 1);
   address->addWidget(m_copy);
@@ -113,7 +114,7 @@ WebShare::WebShare(QWidget *parent) : QDialog(parent)
     else
       start();
   });
-  connect(m_copy, &QPushButton::clicked, this, [this] { qApp->clipboard()->setText(m_url->text()); });
+  connect(m_copy, &QPushButton::clicked, this, [this] { qApp->clipboard()->setText(m_server.invitation()); });
   connect(m_list, &QListWidget::currentRowChanged, this, [this](int row) {
     m_remove->setEnabled(row >= 0);
     m_mute->setEnabled(row >= 0 && m_sound->isChecked());

@@ -114,13 +114,14 @@ $('full').onclick=async()=>{
  }catch(e){document.querySelector('header').hidden=!document.querySelector('header').hidden}
 };
 document.onfullscreenchange=()=>{$('full').textContent=document.fullscreenElement?'退出全屏':'全屏'};
-$('join').onsubmit=async event=>{
- event.preventDefault();if(controller)return;
+$('join').onsubmit=event=>{event.preventDefault();watch($('code').value,false)};
+async function watch(credential,invited){
+ if(controller)return;
  const token=controller=new AbortController();$('go').disabled=true;$('msg').textContent='正在连接…';
  try{
-  const resp=await fetch('/watch',{method:'POST',headers:{'X-DeskConnect':'view'},body:$('code').value,signal:token.signal,cache:'no-store'});
+  const resp=await fetch('/watch',{method:'POST',headers:{'X-DeskConnect':'view'},body:credential,signal:token.signal,cache:'no-store'});
   if(controller!==token)return;
-  if(!resp.ok){end(({401:'访问码错误',403:'此设备本次无法加入',429:'请一分钟后重试',503:'观看人数已满'})[resp.status]||'连接失败');return}
+  if(!resp.ok){end(({401:invited?'链接已失效，请输入本次访问码':'访问码错误',403:'此设备本次无法加入',429:'请一分钟后重试',503:'观看人数已满'})[resp.status]||'连接失败');return}
   $('code').value='';$('entry').hidden=true;$('viewport').hidden=false;$('bar').hidden=false;$('state').textContent='正在等待画面';
   const reader=resp.body.getReader();let buffer=new Uint8Array(0);
   for(;;){
@@ -139,5 +140,13 @@ $('join').onsubmit=async event=>{
   }
  }catch(e){}
  if(controller===token)end('共享已结束或连接中断');
-};
+}
+function openInvitation(){
+ const match=/^#join=([a-f0-9]{32})$/.exec(location.hash);
+ if(!match)return;
+ history.replaceState(null,'',location.pathname);
+ watch(match[1],true);
+}
+window.addEventListener('hashchange',openInvitation);
+openInvitation();
 </script></body></html>)HTML";
