@@ -8,6 +8,7 @@ add_library(filetransfer STATIC
   FileTransfer.h
   FileReceiveSession.cpp
   FileReceiveSession.h
+  ReceiveDirectory.h
   FileSend.cpp
   FileSend.h
   TransferProgress.cpp

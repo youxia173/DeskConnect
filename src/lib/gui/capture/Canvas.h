@@ -3,6 +3,7 @@
 
 #include <QButtonGroup>
 #include <QImage>
+#include <QLabel>
 #include <QPolygonF>
 #include <QWidget>
 
@@ -18,6 +19,7 @@ public:
   QImage result() const;
 
 protected:
+  bool eventFilter(QObject *watched, QEvent *event) override;
   void paintEvent(QPaintEvent *) override;
   void mousePressEvent(QMouseEvent *) override;
   void mouseMoveEvent(QMouseEvent *) override;
@@ -54,6 +56,12 @@ private:
   void updateHistoryButtons();
   void reset();
   void choose(Tool tool);
+  Qt::Edges handleAt(QPoint pos) const;
+  void updateCursor(QPoint pos);
+  QRect pixelRect(QRect area) const;
+  Qt::Edges m_resizeEdges;
+  QRect m_resizeArea;
+  bool m_restoreBar = false;
   QPoint bounded(QPoint pos) const;
   QImage m_source, m_image;
   QRect targetAt(QPoint pos) const;
@@ -61,6 +69,7 @@ private:
   QRect m_hover;
   QRect m_selection, m_pixels;
   QWidget *m_bar;
+  QLabel *m_toolHint;
   QButtonGroup *m_tools;
   QAbstractButton *m_undo = nullptr;
   QAbstractButton *m_redoButton = nullptr;

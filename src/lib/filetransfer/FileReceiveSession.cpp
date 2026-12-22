@@ -12,7 +12,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QSet>
-#include <QTemporaryDir>
+#include "filetransfer/ReceiveDirectory.h"
 #include <QStandardPaths>
 
 #include <algorithm>
@@ -96,7 +96,7 @@ bool FileReceiveSession::begin(
   }
   // Each transfer owns a new staging directory. Never traverse an existing
   // destination tree (including symlinks), overwrite files or expose partial roots.
-  QTemporaryDir directory(QDir(QString::fromStdString(base)).filePath("DeskConnect-XXXXXX"));
+  ReceiveDirectory directory(QString::fromStdString(base), clipboardPaste);
   if (!directory.isValid()) {
     return false;
   }

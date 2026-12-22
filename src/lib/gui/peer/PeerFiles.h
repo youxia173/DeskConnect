@@ -7,7 +7,7 @@
 #include <QSslConfiguration>
 #include <QSslSocket>
 #include <QTcpServer>
-#include <QTemporaryDir>
+#include "filetransfer/ReceiveDirectory.h"
 #include <QTimer>
 #include <memory>
 
@@ -89,6 +89,6 @@ private:
   qint64 m_remaining = 0, m_total = 0;
   QFile m_file;
   QCryptographicHash m_digest{QCryptographicHash::Sha256};
-  std::unique_ptr<QTemporaryDir> m_temp;
+  std::unique_ptr<deskflow::ReceiveDirectory> m_temp;
   QTimer m_timeout;
 };

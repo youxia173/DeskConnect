@@ -341,7 +341,7 @@ void PeerFiles::respond(const QString &id, bool accept)
     finish(false, tr("无法创建接收目录"));
     return;
   }
-  m_temp = std::make_unique<QTemporaryDir>(QDir(m_directory).filePath("DeskConnect-XXXXXX"));
+  m_temp = std::make_unique<deskflow::ReceiveDirectory>(m_directory);
   if (!m_temp->isValid()) {
     finish(false, tr("无法创建独立接收目录"));
     return;

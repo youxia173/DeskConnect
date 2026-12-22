@@ -9,6 +9,7 @@
 #include "common/Settings.h"
 #include "deskflow/PacketStreamFilter.h"
 #include "filetransfer/FileReceiveSession.h"
+#include "filetransfer/ReceiveDirectory.h"
 #include "filetransfer/ClipboardFiles.h"
 #include "io/IStream.h"
 #include "io/StreamBuffer.h"
@@ -217,6 +218,24 @@ private Q_SLOTS:
     }
     QCOMPARE(result, payload);
     receiver.close();
+  }
+
+  void receiveDirectoryIsolation()
+  {
+    QString cancelled;
+    deskflow::ReceiveDirectory cache(m_temp.path(), true);
+    QVERIFY(cache.isValid());
+    {
+      deskflow::ReceiveDirectory batch(m_temp.path());
+      QVERIFY(batch.isValid());
+      cancelled = batch.path();
+      QVERIFY(cancelled != cache.path());
+      QCOMPARE(QFileInfo(cancelled).absolutePath(), m_temp.path());
+      QFile file(batch.filePath("sample.msi"));
+      QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+    }
+    QVERIFY(!QFileInfo::exists(cancelled));
+    QVERIFY(QFileInfo::exists(cache.path()));
   }
 
   void receivesFileWithMatchingHash()

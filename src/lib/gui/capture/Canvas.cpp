@@ -20,6 +20,7 @@
 #include <QStandardPaths>
 #include <QWidgetAction>
 #include <QWindow>
+#include <array>
 #include <cmath>
 
 namespace capture {
@@ -136,16 +137,24 @@ Canvas::Canvas(QImage screen, QRect geometry)
     : QWidget(nullptr, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool),
       m_source(std::move(screen)),
       m_bar(new QWidget(this)),
+      m_toolHint(new QLabel(this)),
       m_tools(new QButtonGroup(this)),
       m_sx(qreal(m_source.width()) / geometry.width()),
       m_sy(qreal(m_source.height()) / geometry.height())
 {
   setAttribute(Qt::WA_DeleteOnClose);
   setAttribute(Qt::WA_QuitOnClose, false);
+  setMouseTracking(true);
   m_source.setDevicePixelRatio(1);
   setGeometry(geometry);
   setCursor(Qt::CrossCursor);
   setFocusPolicy(Qt::StrongFocus);
+  m_toolHint->setObjectName("snipToolHint");
+  m_toolHint->setTextFormat(Qt::PlainText);
+  m_toolHint->setAttribute(Qt::WA_TransparentForMouseEvents);
+  m_toolHint->setStyleSheet("background:#171b23;color:#f4f7fc;border:1px solid #526073;"
+                            "border-radius:5px;padding:4px 9px;font-size:13px;");
+  m_toolHint->hide();
   m_bar->setObjectName("snipTools");
   m_bar->setCursor(Qt::ArrowCursor);
   m_bar->setStyleSheet("QWidget#snipTools{background:#202630;border:1px solid #495363;border-radius:10px;}"
@@ -178,6 +187,7 @@ Canvas::Canvas(QImage screen, QRect geometry)
     b->setIcon(toolIcon(glyph));
     b->setAccessibleName(label);
     b->setToolTip(shortcut.isEmpty() ? label : label + "   " + shortcut);
+    b->installEventFilter(this);
     grid->addWidget(b, row, col++, Qt::AlignCenter);
     return b;
   };
@@ -262,6 +272,102 @@ Canvas::Canvas(QImage screen, QRect geometry)
   m_bar->hide();
 }
 
+bool Canvas::eventFilter(QObject *watched, QEvent *event)
+{
+  // Only toolbar buttons install this filter. Keep the hint inside the frozen
+  // canvas so it also works on displays with different scaling factors.
+  switch (event->type()) {
+  case QEvent::Enter: {
+    auto *button = qobject_cast<QPushButton *>(watched);
+    if (!button || !button->isVisible())
+      break;
+    m_toolHint->setText(button->toolTip());
+    m_toolHint->adjustSize();
+    const int x = button->mapTo(this, button->rect().center()).x() - m_toolHint->width() / 2;
+    int y = m_bar->geometry().bottom() + 7;
+    if (y + m_toolHint->height() > height())
+      y = m_bar->y() - m_toolHint->height() - 6;
+    m_toolHint->move(qBound(0, x, qMax(0, width() - m_toolHint->width())), qMax(0, y));
+    m_toolHint->raise();
+    m_toolHint->show();
+    break;
+  }
+  case QEvent::Hide:
+  case QEvent::Leave:
+  case QEvent::MouseButtonPress:
+    m_toolHint->hide();
+    break;
+  case QEvent::ToolTip:
+    // Suppress Qt's delayed second tooltip.
+    return true;
+  default:
+    break;
+  }
+  return QWidget::eventFilter(watched, event);
+}
+
+namespace {
+struct Grip
+{
+  QPoint center;
+  Qt::Edges edges;
+};
+
+std::array<Grip, 8> grips(QRect r, QRect screen)
+{
+  // Keep the circles visible even for a full-screen selection.
+  const int l = qMax(r.left(), 5), t = qMax(r.top(), 5);
+  const int h = qMin(r.right(), screen.right() - 5), b = qMin(r.bottom(), screen.bottom() - 5);
+  const auto c = r.center();
+  return {{
+      {{l, t}, Qt::LeftEdge | Qt::TopEdge},
+      {{h, t}, Qt::RightEdge | Qt::TopEdge},
+      {{h, b}, Qt::RightEdge | Qt::BottomEdge},
+      {{l, b}, Qt::LeftEdge | Qt::BottomEdge},
+      {{l, c.y()}, Qt::LeftEdge},
+      {{h, c.y()}, Qt::RightEdge},
+      {{c.x(), t}, Qt::TopEdge},
+      {{c.x(), b}, Qt::BottomEdge},
+  }};
+}
+} // namespace
+
+Qt::Edges Canvas::handleAt(QPoint pos) const
+{
+  if (m_image.isNull())
+    return {};
+  Qt::Edges hit;
+  int best = 9 * 9 + 1;
+  for (const auto &grip : grips(m_selection, rect())) {
+    const auto delta = pos - grip.center;
+    const int distance = QPoint::dotProduct(delta, delta);
+    if (distance < best) {
+      best = distance;
+      hit = grip.edges;
+    }
+  }
+  return hit;
+}
+
+void Canvas::updateCursor(QPoint pos)
+{
+  const auto edges = handleAt(pos);
+  auto shape = m_tool == Text ? Qt::IBeamCursor : Qt::CrossCursor;
+  if (edges == Qt::LeftEdge || edges == Qt::RightEdge)
+    shape = Qt::SizeHorCursor;
+  else if (edges == Qt::TopEdge || edges == Qt::BottomEdge)
+    shape = Qt::SizeVerCursor;
+  else if (edges)
+    shape = edges.testFlag(Qt::LeftEdge) == edges.testFlag(Qt::TopEdge) ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor;
+  if (cursor().shape() != shape)
+    setCursor(shape);
+}
+
+QRect Canvas::pixelRect(QRect area) const
+{
+  return QTransform::fromScale(m_sx, m_sy).mapRect(QRectF(area)).toAlignedRect().intersected(m_source.rect());
+}
+
 void Canvas::choose(Tool tool)
 {
   m_tool = tool;
@@ -282,7 +388,6 @@ void Canvas::showTools()
 void Canvas::setWindowTargets(QList<QRect> targets, QPoint cursor)
 {
   m_targets = std::move(targets);
-  setMouseTracking(true);
   m_hover = targetAt(cursor);
   update();
 }
@@ -321,6 +426,15 @@ QPoint Canvas::bounded(QPoint pos) const
 void Canvas::mousePressEvent(QMouseEvent *e)
 {
   if (e->button() == Qt::RightButton) {
+    if (m_resizeEdges) {
+      m_resizeEdges = {};
+      m_dragging = false;
+      if (m_restoreBar)
+        showTools();
+      updateCursor(e->pos());
+      update();
+      return;
+    }
     if (m_selection.isEmpty())
       close();
     else
@@ -329,6 +443,16 @@ void Canvas::mousePressEvent(QMouseEvent *e)
   }
   if (e->button() != Qt::LeftButton || m_dragging)
     return;
+  m_resizeEdges = handleAt(e->pos());
+  if (m_resizeEdges) {
+    m_start = e->pos();
+    m_resizeArea = m_selection;
+    m_restoreBar = m_bar->isVisible();
+    m_bar->hide();
+    m_dragging = true;
+    updateCursor(m_start);
+    return;
+  }
   if (m_tool != Select && !m_selection.contains(e->pos()))
     return;
   m_start = bounded(e->pos());
@@ -338,6 +462,7 @@ void Canvas::mousePressEvent(QMouseEvent *e)
   } else {
     m_preview = {m_tool, {QPointF(m_start), QPointF(m_start)}, m_color, m_width, {}};
     if (m_tool == Text) {
+      m_preview.points.last() = m_selection.bottomRight() + QPoint(1, 1);
       m_preview.text = QInputDialog::getMultiLineText(this, "标注文字", "输入文字");
       if (!m_preview.text.isEmpty()) {
         apply(m_preview);
@@ -356,6 +481,7 @@ void Canvas::mousePressEvent(QMouseEvent *e)
 void Canvas::mouseMoveEvent(QMouseEvent *e)
 {
   if (!m_dragging) {
+    updateCursor(e->pos());
     if (m_tool == Select) {
       const auto next = targetAt(e->pos());
       if (next != m_hover) {
@@ -363,6 +489,20 @@ void Canvas::mouseMoveEvent(QMouseEvent *e)
         update();
       }
     }
+    return;
+  }
+  if (m_resizeEdges) {
+    const auto d = e->pos() - m_start;
+    auto &r = m_resizeArea;
+    if (m_resizeEdges & Qt::LeftEdge)
+      r.setLeft(qBound(0, m_selection.left() + d.x(), r.right() - 1));
+    if (m_resizeEdges & Qt::RightEdge)
+      r.setRight(qBound(r.left() + 1, m_selection.right() + d.x(), width() - 1));
+    if (m_resizeEdges & Qt::TopEdge)
+      r.setTop(qBound(0, m_selection.top() + d.y(), r.bottom() - 1));
+    if (m_resizeEdges & Qt::BottomEdge)
+      r.setBottom(qBound(r.top() + 1, m_selection.bottom() + d.y(), height() - 1));
+    update();
     return;
   }
   const auto end = bounded(e->pos());
@@ -383,14 +523,26 @@ void Canvas::mouseReleaseEvent(QMouseEvent *e)
     return;
   mouseMoveEvent(e);
   m_dragging = false;
+  if (m_resizeEdges) {
+    m_resizeEdges = {};
+    if (m_selection != m_resizeArea) {
+      m_selection = m_resizeArea;
+      m_pixels = pixelRect(m_selection);
+      rebuild();
+    }
+    if (m_restoreBar)
+      showTools();
+    updateCursor(e->pos());
+    update();
+    return;
+  }
   if (m_tool == Select) {
     if (m_selection.width() < 2 || m_selection.height() < 2) {
       reset();
       return;
     }
     m_hover = {};
-    m_pixels =
-        QTransform::fromScale(m_sx, m_sy).mapRect(QRectF(m_selection)).toAlignedRect().intersected(m_source.rect());
+    m_pixels = pixelRect(m_selection);
     rebuild();
     choose(Arrow);
   } else {
@@ -403,6 +555,10 @@ void Canvas::mouseReleaseEvent(QMouseEvent *e)
 }
 void Canvas::mouseDoubleClickEvent(QMouseEvent *e)
 {
+  if (handleAt(e->pos())) {
+    mousePressEvent(e);
+    return;
+  }
   if (e->button() == Qt::LeftButton && m_selection.contains(e->pos()) && !m_image.isNull()) {
     m_dragging = false;
     finish(false);
@@ -447,10 +603,7 @@ void Canvas::draw(QPainter &p, const Mark &mark) const
     f.setPixelSize(13 + mark.width * 3);
     f.setBold(true);
     p.setFont(f);
-    p.drawText(
-        QRectF(a, QSizeF(m_selection.right() + 1 - a.x(), m_selection.bottom() + 1 - a.y())), Qt::TextWrapAnywhere,
-        mark.text
-    );
+    p.drawText(r, Qt::TextWrapAnywhere, mark.text);
     break;
   }
   case Mosaic:
@@ -559,7 +712,7 @@ void Canvas::paintEvent(QPaintEvent *)
   p.drawImage(rect(), m_source);
   p.fillRect(rect(), QColor(4, 12, 22, 125));
   const bool preview = m_selection.isEmpty();
-  const auto area = preview ? m_hover : m_selection;
+  const auto area = m_resizeEdges ? m_resizeArea : (preview ? m_hover : m_selection);
   if (area.isEmpty()) {
     const QRect hint((width() - 414) / 2, 32, 414, 40);
     p.setPen(Qt::NoPen);
@@ -571,11 +724,11 @@ void Canvas::paintEvent(QPaintEvent *)
   }
   p.save();
   p.setClipRect(area);
-  if (m_image.isNull())
+  if (m_image.isNull() || m_resizeEdges)
     p.drawImage(rect(), m_source);
-  else
-    p.drawImage(area, m_image);
-  if (m_dragging && m_tool != Select)
+  if (!m_image.isNull())
+    p.drawImage(m_selection, m_image);
+  if (m_dragging && !m_resizeEdges && m_tool != Select)
     draw(p, m_preview);
   p.restore();
   p.setPen(QPen(QColor("#30e7c8"), 2, preview ? Qt::DashLine : Qt::SolidLine));
@@ -586,11 +739,18 @@ void Canvas::paintEvent(QPaintEvent *)
     p.setPen(Qt::white);
     p.drawText(tip, Qt::AlignCenter, "单击选中窗口   ·   拖动截取局部");
   }
-  const auto size = m_pixels.isEmpty() ? QSize(qRound(area.width() * m_sx), qRound(area.height() * m_sy))
-                                       : m_pixels.size();
+  const auto size = pixelRect(area).size();
   const QRect badge(qBound(0, area.left(), qMax(0, width() - 126)), qMax(0, area.top() - 29), 126, 25);
   p.fillRect(badge, QColor("#182635"));
   p.setPen(Qt::white);
   p.drawText(badge, Qt::AlignCenter, QString("%1 × %2").arg(size.width()).arg(size.height()));
+  if (!m_image.isNull()) {
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(QColor("#086d65"), 1.5));
+    for (const auto &grip : grips(area, rect())) {
+      p.setBrush(grip.edges == m_resizeEdges ? QColor("#30e7c8") : QColor("#ffffff"));
+      p.drawEllipse(grip.center, 4, 4);
+    }
+  }
 }
 } // namespace capture

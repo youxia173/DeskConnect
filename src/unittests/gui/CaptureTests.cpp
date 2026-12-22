@@ -32,6 +32,49 @@ class CaptureTests : public QObject
     QTest::mouseRelease(w, Qt::LeftButton, {}, end);
   }
 private Q_SLOTS:
+  void resizeHandles()
+  {
+    const auto image = source();
+    capture::Canvas c(image, QRect(0, 0, 800, 600));
+    c.show();
+    const QRect initial(100, 100, 300, 200);
+    for (int dx : {-1, 0, 1}) {
+      for (int dy : {-1, 0, 1}) {
+        if (!dx && !dy)
+          continue;
+        drag(&c, initial.topLeft(), initial.bottomRight());
+        const QPoint handle(dx < 0 ? 100 : dx > 0 ? 399 : 249, dy < 0 ? 100 : dy > 0 ? 299 : 199);
+        const auto end = handle + QPoint(dx ? dx * 20 : 15, dy ? dy * 30 : 15);
+        drag(&c, handle, end);
+        const auto expanded = initial.adjusted(dx < 0 ? -20 : 0, dy < 0 ? -30 : 0, dx > 0 ? 20 : 0, dy > 0 ? 30 : 0);
+        QCOMPARE(c.result(), image.copy(QRect(expanded.topLeft() * 2, expanded.size() * 2))
+                                 .convertToFormat(QImage::Format_ARGB32_Premultiplied));
+        QTest::mouseClick(&c, Qt::RightButton, {}, initial.center());
+      }
+    }
+    QTest::keyClick(&c, Qt::Key_A, Qt::ControlModifier);
+    drag(&c, {5, 5}, {105, 85});
+    QCOMPARE(c.result().size(), QSize(1400, 1040));
+  }
+
+  void resizeAnnotations()
+  {
+    capture::Canvas c(source(), QRect(0, 0, 800, 600));
+    c.show();
+    drag(&c, {100, 100}, {399, 299});
+    const auto plain = c.result();
+    drag(&c, {130, 140}, {220, 240});
+    const auto edited = c.result();
+    QVERIFY(edited != plain);
+    drag(&c, {100, 100}, {60, 50});
+    const QRect original(80, 100, 600, 400);
+    QCOMPARE(c.result().copy(original), edited);
+    QTest::keyClick(&c, Qt::Key_Z, Qt::ControlModifier);
+    QCOMPARE(c.result().copy(original), plain);
+    QTest::keyClick(&c, Qt::Key_Y, Qt::ControlModifier);
+    QCOMPARE(c.result().copy(original), edited);
+  }
+
   void windowSelection()
   {
     const auto image = source();
@@ -140,6 +183,38 @@ private Q_SLOTS:
     QTest::keyClick(c, Qt::Key_Escape);
     QVERIFY(!c->isVisible());
     QCOMPARE(QApplication::clipboard()->text(), QString("before"));
+  }
+  void toolbarHints()
+  {
+    for (int width : {480, 800}) {
+      capture::Canvas c(source(), QRect(0, 0, width, 600));
+      c.show();
+      drag(&c, {40, 40}, {width - 10, 320});
+      auto *bar = c.findChild<QWidget *>("snipTools");
+      auto *hint = c.findChild<QLabel *>("snipToolHint");
+      QVERIFY(bar && hint);
+      for (auto *button : bar->findChildren<QPushButton *>()) {
+        QEnterEvent enter(QPointF(10, 10), QPointF(10, 10), QPointF(10, 10));
+        QApplication::sendEvent(button, &enter);
+        QVERIFY(hint->isVisible());
+        QVERIFY(hint->text().startsWith(button->accessibleName()));
+        QVERIFY(hint->y() > bar->geometry().bottom());
+        QVERIFY(c.rect().contains(hint->geometry()));
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(button, &leave);
+        QVERIFY(!hint->isVisible());
+      }
+      QTest::keyClick(&c, Qt::Key_A, Qt::ControlModifier);
+      auto *copy = bar->findChild<QPushButton *>("copy");
+      QVERIFY(copy);
+      QEnterEvent enter(QPointF(10, 10), QPointF(10, 10), QPointF(10, 10));
+      QApplication::sendEvent(copy, &enter);
+      QVERIFY(hint->isVisible());
+      QVERIFY(hint->geometry().bottom() < bar->y());
+      QVERIFY(c.rect().contains(hint->geometry()));
+      QTest::keyClick(&c, Qt::Key_Space);
+      QVERIFY(!hint->isVisible());
+    }
   }
   void iconToolbar()
   {
