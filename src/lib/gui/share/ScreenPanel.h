@@ -21,7 +21,6 @@ public:
   void routes(const QByteArray &json);
   void crossing(bool active);
   void reset();
-  static QByteArray encode(QImage image);
   static QImage decode(QByteArray data);
 
 private:
@@ -36,7 +35,7 @@ private:
   QJsonObject m_routes, m_route;
   QString m_target;
   class WebShare *m_web = nullptr;
-  QComboBox *m_devices;
+  QComboBox *m_devices, *m_quality;
   QLabel *m_status;
   QPushButton *m_share, *m_watch, *m_stop;
   QCheckBox *m_allow;

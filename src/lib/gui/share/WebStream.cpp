@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "WebStream.h"
 #include "WebViewer.h"
+#include "ShareQuality.h"
 #include <QNetworkProxy>
 #include <QTimer>
 #include <QUuid>
@@ -186,7 +187,7 @@ void WebStream::mute(quint64 id)
 
 void WebStream::broadcast(char type, const QByteArray &payload)
 {
-  if (payload.isEmpty() || payload.size() > 2 * 1024 * 1024)
+  if (payload.isEmpty() || payload.size() > ShareQuality::maxBytes)
     return;
   QByteArray packet(5, type);
   qToBigEndian<quint32>(quint32(payload.size()), packet.data() + 1);
@@ -197,7 +198,7 @@ void WebStream::broadcast(char type, const QByteArray &payload)
     // receives a distinct status, never the audio payload.
     const bool muted = m_live.value(s).muted;
     if ((type == 'A' && muted) || (type == 'F' && s->bytesToWrite() > 65536) ||
-        (type == 'A' && s->bytesToWrite() > 2 * 1024 * 1024 + 65536))
+        (type == 'A' && s->bytesToWrite() > ShareQuality::maxBytes + 65536))
       continue;
     auto out = chunk;
     if (type == 'S' && muted && payload.size() == 1 && payload[0] == 1)

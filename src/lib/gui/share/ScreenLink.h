@@ -14,6 +14,7 @@ public:
   bool start(const QJsonObject &route, const QString &pem, bool share);
   void stop();
   void send(char type, const QByteArray &data = {});
+  bool supportsHighResolution() const;
   bool active() const
   {
     return isListening() || m_socket;

@@ -63,6 +63,8 @@ add_library(${target} STATIC
   share/WindowSource.h
   share/SystemAudio.cpp
   share/SystemAudio.h
+  share/ShareQuality.h
+  share/ShareQuality.cpp
   share/ScreenPanel.h
   share/ScreenPanel.cpp
   share/ScreenView.h

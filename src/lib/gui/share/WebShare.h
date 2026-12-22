@@ -22,7 +22,6 @@ class WebShare final : public QDialog
 public:
   explicit WebShare(QWidget *parent);
   ~WebShare() override;
-  static QByteArray encode(QImage image);
   static QImage qr(const QString &url);
 
 private:
@@ -36,7 +35,7 @@ private:
   void newPin();
   void closeEvent(QCloseEvent *event) override;
 
-  QComboBox *m_network, *m_source;
+  QComboBox *m_network, *m_source, *m_quality;
   QLineEdit *m_pin;
   QSpinBox *m_port;
   QLabel *m_url, *m_state, *m_qr;

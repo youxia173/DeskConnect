@@ -48,6 +48,11 @@ void ScreenView::allowControl(bool allowed)
 
 void ScreenView::display(const QImage &image)
 {
+  if (m_image.size() != image.size()) {
+    if (m_image.isNull())
+      m_title = windowTitle();
+    setWindowTitle(tr("%1 · %2 × %3").arg(m_title).arg(image.width()).arg(image.height()));
+  }
   m_image = image;
   update();
 }

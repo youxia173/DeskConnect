@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "common/Settings.h"
 #include "gui/share/WebShare.h"
+#include "gui/share/ShareQuality.h"
 #include "gui/share/SystemAudio.h"
 #include <QtEndian>
 #include <cmath>
@@ -109,7 +110,7 @@ private Q_SLOTS:
       for (int x = 0; x < 100; x += 2)
         for (int y = 0; y < 100; ++y)
           source.setPixelColor(x, y, Qt::black);
-      auto frame = QImage::fromData(WebShare::encode(source));
+      auto frame = QImage::fromData(ShareQuality::encode(source));
       QCOMPARE(frame.size(), size);
       QVERIFY(frame.pixelColor(20, 30).red() < 10);
       QVERIFY(frame.pixelColor(21, 30).red() > 245);
@@ -175,7 +176,7 @@ private Q_SLOTS:
     QVERIFY(server.start(QHostAddress::LocalHost, 8, 0, "123456"));
     QImage image(2560, 1440, QImage::Format_RGB32);
     image.fill(Qt::blue);
-    auto frame = WebShare::encode(image);
+    auto frame = ShareQuality::encode(image);
     QVERIFY(WebShare::qr(server.url()).save(dir + "/qr.png"));
     QFile file(dir + "/url.txt");
     QVERIFY(file.open(QIODevice::WriteOnly));
@@ -213,15 +214,43 @@ private Q_SLOTS:
   {
     QImage source(3840, 2160, QImage::Format_RGB32);
     source.fill(Qt::blue);
-    auto frame = ScreenPanel::decode(ScreenPanel::encode(source));
+    ScreenPanel panel(nullptr);
+    WebShare web(nullptr);
+    for (QWidget *widget : QList<QWidget *>{&panel, &web}) {
+      auto *box = widget->findChild<QComboBox *>("shareQuality");
+      QVERIFY(box);
+      QCOMPARE(ShareQuality::selected(box), ShareQuality::Original);
+      const QList<QSize> expected{{1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+      QCOMPARE(box->count(), expected.size());
+      for (int i = 0; i < box->count(); ++i) {
+        box->setCurrentIndex(i);
+        auto data = ShareQuality::encode(source, ShareQuality::selected(box));
+        QCOMPARE(ScreenPanel::decode(data).size(), expected.at(i));
+      }
+    }
+    auto frame = ScreenPanel::decode(ShareQuality::encode(source, ShareQuality::Original, true));
     QCOMPARE(frame.size(), QSize(1600, 900));
     QVERIFY(frame.pixelColor(0, 0).blue() > 240);
     QVERIFY(ScreenPanel::decode("broken").isNull());
     QBuffer buf;
     buf.open(QIODevice::WriteOnly);
-    source.save(&buf, "JPEG");
+    QImage oversized(4097, 100, QImage::Format_RGB32);
+    oversized.fill(Qt::black);
+    oversized.save(&buf, "JPEG");
     QVERIFY(ScreenPanel::decode(buf.data()).isNull());
   }
+  void portraitAndSmallSource()
+  {
+    QImage image(1440, 2560, QImage::Format_RGB32);
+    image.fill(Qt::blue);
+    QCOMPARE(ScreenPanel::decode(ShareQuality::encode(image, ShareQuality::HD)).size(), QSize(1080, 1920));
+    auto old = ScreenPanel::decode(ShareQuality::encode(image, ShareQuality::Original, true));
+    QCOMPARE(old.height(), 1000);
+    QVERIFY(old.width() <= 1600);
+    const auto small = image.copy(0, 0, 640, 400);
+    QCOMPARE(ScreenPanel::decode(ShareQuality::encode(small, ShareQuality::Smooth)).size(), small.size());
+  }
+
   void focusAndPermission()
   {
     ScreenView view;
@@ -299,6 +328,10 @@ private Q_SLOTS:
       return nullptr;
     };
     QTRY_VERIFY_WITH_TIMEOUT(viewer() && viewer()->hasFrame(), 6000);
+    auto *quality = sender.findChild<QComboBox *>("shareQuality");
+    QVERIFY(quality && quality->isEnabled());
+    quality->setCurrentIndex(0);
+    QVERIFY(viewer()->windowTitle().contains("×"));
     auto *check = viewer()->findChild<QCheckBox *>();
     QCOMPARE(check->isEnabled(), control);
     if (control)
@@ -337,9 +370,11 @@ private Q_SLOTS:
     QVERIFY(host.start(b, local, true));
     QVERIFY(viewer.start(a, other, false));
     QTRY_COMPARE_WITH_TIMEOUT(start.count(), 1, 6000);
-    host.send('F', QByteArray(500000, 'f'));
+    QVERIFY(host.supportsHighResolution());
+    QVERIFY(viewer.supportsHighResolution());
+    host.send('F', QByteArray(3000000, 'f'));
     QTRY_COMPARE(incoming.count(), 1);
-    QCOMPARE(incoming.at(0).at(1).toByteArray(), QByteArray(500000, 'f'));
+    QCOMPARE(incoming.at(0).at(1).toByteArray(), QByteArray(3000000, 'f'));
     viewer.stop();
     QTRY_VERIFY(!host.active());
     QVERIFY(!disconnected.isEmpty());

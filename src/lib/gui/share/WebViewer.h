@@ -144,19 +144,27 @@ async function watch(credential,invited){
   if(controller!==token)return;
   if(!resp.ok){end(({401:invited?'链接已失效，请输入本次访问码':'访问码错误',403:'此设备本次无法加入',429:'请一分钟后重试',503:'观看人数已满'})[resp.status]||'连接失败');return}
   $('code').value='';$('entry').hidden=true;$('viewport').hidden=false;$('bar').hidden=false;$('state').textContent='正在等待画面';
-  const reader=resp.body.getReader();let buffer=new Uint8Array(0);
+  const reader=resp.body.getReader();const header=new Uint8Array(5);
+  let used=0,data=null,offset=0;
   for(;;){
    const {done,value}=await reader.read();if(done||controller!==token)break;
-   const joined=new Uint8Array(buffer.length+value.length);joined.set(buffer);joined.set(value,buffer.length);buffer=joined;
-   while(buffer.length>=5){
-    const size=new DataView(buffer.buffer,buffer.byteOffset,5).getUint32(1);
-    if(size>2097152)throw Error();
-    if(buffer.length<size+5)break;
-    const data=buffer.subarray(5,size+5);
-    if(buffer[0]===70){latest=data;render(token)}
-    else if(buffer[0]===65)play(data);
-    else if(buffer[0]===83)soundStatus(data[0]);
-    buffer=buffer.subarray(5+size);
+   // Fill one packet in place even when the browser delivers many small chunks.
+   for(let i=0;i<value.length;){
+    if(used<5){
+     const n=Math.min(5-used,value.length-i);
+     header.set(value.subarray(i,i+n),used);used+=n;i+=n;
+     if(used<5)continue;
+     const size=new DataView(header.buffer).getUint32(1);
+     if(!size||size>8388608)throw Error();
+     data=new Uint8Array(size);offset=0;
+    }
+    const n=Math.min(data.length-offset,value.length-i);
+    data.set(value.subarray(i,i+n),offset);offset+=n;i+=n;
+    if(offset!==data.length)continue;
+    if(header[0]===70){latest=data;render(token)}
+    else if(header[0]===65)play(data);
+    else if(header[0]===83)soundStatus(data[0]);
+    used=0;data=null;
    }
   }
  }catch(e){}

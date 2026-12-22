@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "WebShare.h"
+#include "ShareQuality.h"
 #include "SystemAudio.h"
 #include "qr/qrcodegen.hpp"
-#include <QBuffer>
 #ifdef DC_SHARE_PORTAL
 #include "PortalScreen.h"
 #endif
@@ -67,6 +67,8 @@ WebShare::WebShare(QWidget *parent) : QDialog(parent)
   source->addWidget(m_source, 1);
   source->addWidget(m_refresh);
   form->addRow(tr("共享内容"), source);
+  m_quality = ShareQuality::selector();
+  form->addRow(tr("共享画质"), m_quality);
   m_pin = new QLineEdit;
   m_pin->setObjectName("webPin");
   m_pin->setMaxLength(16);
@@ -405,29 +407,6 @@ void WebShare::viewers()
   }
 }
 
-QByteArray WebShare::encode(QImage image)
-{
-  if (image.isNull())
-    return {};
-  // Keep desktop glyphs at native resolution. Fit complex frames into the
-  // browser transport limit without changing the desktop peer protocol.
-  const auto bounds = image.width() >= image.height() ? QSize(4096, 2560) : QSize(2560, 4096);
-  if (image.width() > bounds.width() || image.height() > bounds.height())
-    image = image.scaled(bounds, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-  for (const int quality : {95, 80, 65}) {
-    QByteArray data;
-    QBuffer buffer(&data);
-    buffer.open(QIODevice::WriteOnly);
-    if (!image.save(&buffer, "JPEG", quality))
-      return {};
-    if (data.size() <= 2 * 1024 * 1024)
-      return data;
-    if (quality == 80)
-      image = image.scaled(1920, 1920, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-  }
-  return {};
-}
-
 void WebShare::capture()
 {
   if (!m_server.count() || m_busy)
@@ -471,7 +450,7 @@ void WebShare::capture()
     m_timer.setInterval(qBound(100, int(data.size() * m_server.count() / 4096), 1000));
     m_server.broadcast('F', data);
   });
-  job->setFuture(QtConcurrent::run([image, window = m_window] {
-    return WebShare::encode(window.id ? window.grab() : image);
+  job->setFuture(QtConcurrent::run([image, window = m_window, quality = ShareQuality::selected(m_quality)] {
+    return ShareQuality::encode(window.id ? window.grab() : image, quality);
   }));
 }

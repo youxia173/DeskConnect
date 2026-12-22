@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "ScreenPanel.h"
+#include "ShareQuality.h"
 #include "WebShare.h"
 #ifdef DC_SHARE_PORTAL
 #include "PortalScreen.h"
@@ -60,6 +61,12 @@ ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
   for (auto *button : {m_share, m_watch, m_stop})
     row->addWidget(button);
   layout->addLayout(row);
+  auto *quality = new QHBoxLayout;
+  quality->addWidget(new QLabel(tr("共享画质")));
+  m_quality = ShareQuality::selector();
+  quality->addWidget(m_quality);
+  quality->addStretch();
+  layout->addLayout(quality);
   m_allow = new QCheckBox(tr("本次允许对方控制键鼠（可操作整个桌面）"));
   layout->addWidget(m_allow);
   m_status = new QLabel;
@@ -134,6 +141,7 @@ void ScreenPanel::refresh()
   const bool available = idle && m_devices->count();
   m_devices->setEnabled(available);
   m_allow->setEnabled(available);
+  m_quality->setEnabled(idle || m_serving);
   m_share->setEnabled(available);
   m_watch->setEnabled(available);
   m_stop->setVisible(!idle);
@@ -266,12 +274,14 @@ void ScreenPanel::updateAccess()
   if (m_serving) {
     if (!allow)
       m_input.release();
-    const auto text = tr("正在共享给 %1 · %2")
-                          .arg(
-                              m_devices->currentText(), allow       ? tr("允许控制")
-                                                        : m_control ? tr("跨屏中，控制已暂停")
-                                                                    : tr("仅查看")
-                          );
+    auto text = tr("正在共享给 %1 · %2")
+                    .arg(
+                        m_devices->currentText(), allow       ? tr("允许控制")
+                                                  : m_control ? tr("跨屏中，控制已暂停")
+                                                              : tr("仅查看")
+                    );
+    if (!m_link.supportsHighResolution())
+      text += tr(" · 兼容模式，最高 1600 × 1000");
     m_status->setText(text);
     if (m_indicator) {
       m_indicator->setText(text);
@@ -282,18 +292,6 @@ void ScreenPanel::updateAccess()
     m_view->allowControl(allow);
 }
 
-QByteArray ScreenPanel::encode(QImage image)
-{
-  if (image.width() > 1600 || image.height() > 1000)
-    image = image.scaled(1600, 1000, Qt::KeepAspectRatio, Qt::FastTransformation);
-  QByteArray bytes;
-  QBuffer buffer(&bytes);
-  buffer.open(QIODevice::WriteOnly);
-  if (!image.save(&buffer, "JPEG", 70))
-    return {};
-  return bytes;
-}
-
 QImage ScreenPanel::decode(QByteArray data)
 {
   QBuffer buffer(&data);
@@ -301,7 +299,8 @@ QImage ScreenPanel::decode(QByteArray data)
   QImageReader reader(&buffer, "jpeg");
   reader.setAutoDetectImageFormat(false);
   const auto size = reader.size();
-  if (size.isEmpty() || size.width() > 1600 || size.height() > 1000)
+  const auto limit = ShareQuality::bounds(ShareQuality::Original, size.height() > size.width());
+  if (size.isEmpty() || size.width() > limit.width() || size.height() > limit.height())
     return {};
   return reader.read();
 }
@@ -351,12 +350,14 @@ void ScreenPanel::capture()
       finish(tr("JPEG 编码失败"));
       return;
     }
-    // Keep a single in-flight frame and pace large frames to roughly 2 MiB/s.
-    m_timer.setInterval(qMax(100, int(bytes.size() / 2048)));
+    // At most one in-flight frame, with headroom for the input connection.
+    m_timer.setInterval(qBound(100, int(bytes.size() / 4096), 2000));
     m_ack = true;
     m_link.send('F', bytes);
   });
-  job->setFuture(QtConcurrent::run(&ScreenPanel::encode, image));
+  job->setFuture(QtConcurrent::run(
+      &ShareQuality::encode, image, ShareQuality::selected(m_quality), !m_link.supportsHighResolution()
+  ));
 }
 
 void ScreenPanel::sendInput(char type, int a, int b)

@@ -29,6 +29,7 @@ protected:
   void closeEvent(QCloseEvent *) override;
 
 private:
+  QString m_title;
   QImage m_image;
   QWidget *m_strip;
   QCheckBox *m_control;
