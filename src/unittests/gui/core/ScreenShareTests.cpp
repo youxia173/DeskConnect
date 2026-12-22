@@ -19,6 +19,9 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 class ScreenShareTests : public QObject
 {
@@ -247,8 +250,8 @@ private Q_SLOTS:
     auto old = ScreenPanel::decode(ShareQuality::encode(image, ShareQuality::Original, true));
     QCOMPARE(old.height(), 1000);
     QVERIFY(old.width() <= 1600);
-    const auto small = image.copy(0, 0, 640, 400);
-    QCOMPARE(ScreenPanel::decode(ShareQuality::encode(small, ShareQuality::Smooth)).size(), small.size());
+    const auto smallImage = image.copy(0, 0, 640, 400);
+    QCOMPARE(ScreenPanel::decode(ShareQuality::encode(smallImage, ShareQuality::Smooth)).size(), smallImage.size());
   }
 
   void focusAndPermission()
@@ -256,6 +259,10 @@ private Q_SLOTS:
     ScreenView view;
     view.show();
     QTest::qWait(20);
+    if (!view.isActiveWindow())
+      QApplication::setActiveWindow(&view);
+    view.setFocus();
+    QVERIFY(view.isActiveWindow());
     QImage frame(800, 450, QImage::Format_RGB32);
     frame.fill(Qt::black);
     view.display(frame);
@@ -265,11 +272,31 @@ private Q_SLOTS:
     QTest::keyClick(&view, Qt::Key_K);
     QCOMPARE(spy.count(), 0);
     view.allowControl(true);
-    check->click();
+    QTRY_VERIFY_WITH_TIMEOUT(check->isChecked(), 1000);
+#ifdef Q_OS_WIN
+    if (QGuiApplication::platformName() == "windows") {
+      // Address only the synthetic viewer, never send keys to the foreground desktop.
+      QVERIFY(PostMessageW(reinterpret_cast<HWND>(view.winId()), WM_HOTKEY, 0x4d49, MAKELPARAM(MOD_ALT, VK_ESCAPE)));
+      QTRY_VERIFY_WITH_TIMEOUT(!check->isChecked(), 1000);
+      QCOMPARE(spy.last().first().toChar(), QChar('R'));
+      spy.clear();
+      check->click();
+    }
+#endif
     QTest::keyClick(&view, Qt::Key_K);
     QCOMPARE(spy.count(), 2);
     QCOMPARE(spy.at(0).at(1).toInt(), int(Qt::Key_K));
     QTest::keyClick(&view, Qt::Key_Escape);
+    QVERIFY(check->isChecked());
+    QCOMPARE(spy.count(), 4);
+    QCOMPARE(spy.last().at(1).toInt(), int(Qt::Key_Escape));
+    spy.clear();
+    QTest::keyClick(&view, Qt::Key_Escape, Qt::AltModifier);
+    QVERIFY(!check->isChecked());
+    for (const auto &args : spy)
+      QVERIFY(args.at(1).toInt() != int(Qt::Key_Escape));
+    view.allowControl(true);
+    view.display(frame);
     QVERIFY(!check->isChecked());
     QCOMPARE(spy.last().first().toChar(), QChar('R'));
     check->click();
@@ -278,6 +305,31 @@ private Q_SLOTS:
     QTest::keyClick(&view, Qt::Key_F11);
     QVERIFY(view.isFullScreen());
   }
+  void releaseShortcutAndFocus()
+  {
+    ScreenView view(QKeySequence::fromString("Ctrl+Shift+F10", QKeySequence::PortableText));
+    view.show();
+    QTest::qWait(20);
+    auto *check = view.findChild<QCheckBox *>();
+    view.allowControl(true);
+    QVERIFY(!check->isChecked());
+    QImage frame(640, 360, QImage::Format_RGB32);
+    frame.fill(Qt::black);
+    view.display(frame);
+    QTRY_VERIFY(check->isChecked());
+    QTest::keyClick(&view, Qt::Key_F10, Qt::ControlModifier | Qt::ShiftModifier);
+    QVERIFY(!check->isChecked());
+    check->click();
+    QVERIFY(check->isChecked());
+    QFocusEvent lost(QEvent::FocusOut);
+    QApplication::sendEvent(&view, &lost);
+    QVERIFY(!check->isChecked());
+    view.allowControl(false);
+    view.allowControl(true);
+    view.display(frame);
+    QVERIFY(!check->isChecked());
+  }
+
   void panelSession_data()
   {
     QTest::addColumn<bool>("control");
@@ -334,8 +386,7 @@ private Q_SLOTS:
     QVERIFY(viewer()->windowTitle().contains("×"));
     auto *check = viewer()->findChild<QCheckBox *>();
     QCOMPARE(check->isEnabled(), control);
-    if (control)
-      check->click();
+    QCOMPARE(check->isChecked(), control);
     sender.crossing(true);
     QTRY_VERIFY(!check->isEnabled());
     QVERIFY(!check->isChecked());

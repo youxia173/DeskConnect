@@ -65,6 +65,17 @@ ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
   quality->addWidget(new QLabel(tr("共享画质")));
   m_quality = ShareQuality::selector();
   quality->addWidget(m_quality);
+  quality->addSpacing(12);
+  quality->addWidget(new QLabel(tr("释放控制")));
+  m_releaseKey = new QComboBox;
+  m_releaseKey->setObjectName("screenReleaseKey");
+  m_releaseKey->addItems({"Alt+Esc", "Ctrl+Shift+F10", "Ctrl+Alt+Q"});
+  m_releaseKey->setCurrentText(Settings::value(Settings::Gui::ScreenReleaseKey).toString());
+  m_releaseKey->setToolTip(tr("查看对方时使用。若系统占用了快捷键，请改选其他组合。"));
+  connect(m_releaseKey, &QComboBox::currentTextChanged, this, [](const QString &key) {
+    Settings::setValue(Settings::Gui::ScreenReleaseKey, key);
+  });
+  quality->addWidget(m_releaseKey);
   quality->addStretch();
   layout->addLayout(quality);
   m_allow = new QCheckBox(tr("本次允许对方控制键鼠（可操作整个桌面）"));
@@ -142,6 +153,7 @@ void ScreenPanel::refresh()
   m_devices->setEnabled(available);
   m_allow->setEnabled(available);
   m_quality->setEnabled(idle || m_serving);
+  m_releaseKey->setEnabled(idle);
   m_share->setEnabled(available);
   m_watch->setEnabled(available);
   m_stop->setVisible(!idle);
@@ -149,7 +161,7 @@ void ScreenPanel::refresh()
   if (!m_devices->count())
     m_status->setText(tr("需要双方使用局域网或网线直连，开启 TLS 和证书验证。蓝牙模式不可用。"));
   else if (idle)
-    m_status->setText(tr("共享默认关闭。查看窗口按 F11 切换全屏，Esc 释放控制。"));
+    m_status->setText(tr("对方授权后自动进入控制模式。按 F11 切换全屏，使用所选组合键释放控制。"));
 }
 
 void ScreenPanel::start(bool share)
@@ -392,7 +404,7 @@ void ScreenPanel::receive(char type, const QByteArray &data)
       m_ready = true;
       m_control = type == 'C';
       if (!m_view) {
-        m_view = new ScreenView;
+        m_view = new ScreenView(QKeySequence::fromString(m_releaseKey->currentText(), QKeySequence::PortableText));
         m_view->setObjectName("remoteScreen");
         m_view->setWindowTitle(tr("DeskConnect · %1").arg(m_devices->currentText()));
         connect(m_view, &ScreenView::dismissed, this, [this] { finish(tr("已结束查看")); });

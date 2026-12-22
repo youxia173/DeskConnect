@@ -35,7 +35,7 @@ private:
   QJsonObject m_routes, m_route;
   QString m_target;
   class WebShare *m_web = nullptr;
-  QComboBox *m_devices, *m_quality;
+  QComboBox *m_devices, *m_quality, *m_releaseKey;
   QLabel *m_status;
   QPushButton *m_share, *m_watch, *m_stop;
   QCheckBox *m_allow;

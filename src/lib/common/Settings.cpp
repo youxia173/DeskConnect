@@ -288,6 +288,9 @@ QVariant Settings::defaultValue(const QString &key)
   if (key == Core::MouseLocatorStyle)
     return QStringLiteral("ripple");
 
+  if (key == Gui::ScreenReleaseKey)
+    return QStringLiteral("Alt+Esc");
+
   if (key == Gui::Theme)
     return QStringLiteral("neon");
 

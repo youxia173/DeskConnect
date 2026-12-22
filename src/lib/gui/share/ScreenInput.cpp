@@ -30,6 +30,8 @@ int nativeKey(int k)
     return VK_CONTROL;
   case Qt::Key_Alt:
     return VK_MENU;
+  case Qt::Key_Escape:
+    return VK_ESCAPE;
   case Qt::Key_Backspace:
     return VK_BACK;
   case Qt::Key_Tab:
@@ -80,6 +82,8 @@ int nativeKey(int k)
     return XKB_KEY_Control_L;
   case Qt::Key_Alt:
     return XKB_KEY_Alt_L;
+  case Qt::Key_Escape:
+    return XKB_KEY_Escape;
   case Qt::Key_Backspace:
     return XKB_KEY_BackSpace;
   case Qt::Key_Tab:
