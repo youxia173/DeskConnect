@@ -360,12 +360,18 @@ void Server::sendConnectedClientsIpc() const
 {
   const auto primaryName = getName(m_primaryClient);
   QStringList clientList;
-  for (const auto &[name, _] : m_clients) {
+  QJsonObject routes;
+  for (const auto &[name, peer] : m_clients) {
     if (name != primaryName) {
       clientList.append(QString::fromStdString(name));
+      const auto route = SecureSocket::peerRoute(peer->getStream(), true);
+      if (!route.isEmpty())
+        routes.insert(QString::fromStdString(name), route);
     }
   }
   ipcSendToClient("connectedClients", clientList.join(","));
+  ipcSendToClient("screenRoutes", QString::fromLatin1(
+      QJsonDocument(routes).toJson(QJsonDocument::Compact).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals)));
 }
 
 void Server::registerPeerFiles(BaseClientProxy *sender, unsigned port)

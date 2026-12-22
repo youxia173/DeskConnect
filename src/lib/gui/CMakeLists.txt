@@ -15,6 +15,7 @@ if(ENABLE_BLUETOOTH)
   find_package(Qt6 ${REQUIRED_QT_VERSION} REQUIRED COMPONENTS Bluetooth)
 endif()
 
+find_package(Qt6 REQUIRED COMPONENTS Concurrent)
 if(APPLE)
   set (platform_sources
     OSXHelpers.h
@@ -51,6 +52,14 @@ add_library(${target} STATIC
   MainWindow.cpp
   MainWindow.h
   MainWindow.ui
+  share/ScreenPanel.h
+  share/ScreenPanel.cpp
+  share/ScreenView.h
+  share/ScreenView.cpp
+  share/ScreenInput.h
+  share/ScreenInput.cpp
+  share/ScreenLink.h
+  share/ScreenLink.cpp
   capture/Capture.cpp
   capture/Capture.h
   capture/WindowTargets.cpp
@@ -166,6 +175,7 @@ target_link_libraries(${target}
     platform
     net
     Qt6::Widgets
+  PRIVATE Qt6::Concurrent
 )
 
 if(ENABLE_BLUETOOTH)
@@ -180,11 +190,20 @@ endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries(gui PRIVATE Qt6::DBus)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(SHARE_PORTAL QUIET IMPORTED_TARGET libportal gstreamer-app-1.0 gstreamer-video-1.0 xkbcommon)
+  if(SHARE_PORTAL_FOUND)
+    target_sources(gui PRIVATE share/PortalScreen.cpp share/PortalScreen.h)
+    target_compile_definitions(gui PRIVATE DC_SHARE_PORTAL)
+    target_link_libraries(gui PRIVATE PkgConfig::SHARE_PORTAL)
+  else()
+    message(STATUS "Wayland screen sharing disabled: missing libportal/GStreamer development packages")
+  endif()
 endif()
 
 if(BUILD_X11_SUPPORT AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(CAPTURE_XCB REQUIRED IMPORTED_TARGET xcb)
-  target_link_libraries(gui PRIVATE PkgConfig::CAPTURE_XCB)
+  target_link_libraries(gui PRIVATE PkgConfig::CAPTURE_XCB Xtst X11)
   target_compile_definitions(gui PRIVATE DC_CAPTURE_X11)
 endif()

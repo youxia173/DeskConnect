@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
+#include "ScreenPanel.h"
+#ifdef DC_SHARE_PORTAL
+#include "PortalScreen.h"
+#endif
+#include "common/Settings.h"
+#include <QApplication>
+#include <QBuffer>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QFutureWatcher>
+#include <QHBoxLayout>
+#include <QImageReader>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QPainter>
+#include <QPushButton>
+#include <QVBoxLayout>
+#include <QtConcurrent/QtConcurrentRun>
+#include <QtEndian>
+
+ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
+{
+  auto *layout = new QVBoxLayout(this);
+  layout->setContentsMargins(24, 16, 24, 16);
+  layout->setSpacing(12);
+  layout->addStretch();
+  auto *title = new QLabel(tr("屏幕共享"));
+  title->setStyleSheet("font-size:22px;font-weight:bold");
+  layout->addWidget(title);
+  auto *hint =
+      new QLabel(tr("双方选择彼此。共享端先点「共享本机主屏」，查看端在 60 秒内点「查看对方」。仅限当前加密连接。"));
+  hint->setWordWrap(true);
+  layout->addWidget(hint);
+  auto *row = new QHBoxLayout;
+  m_devices = new QComboBox;
+  m_devices->setObjectName("screenDevice");
+  m_devices->setPlaceholderText(tr("等待主机或副机连接"));
+  row->addWidget(m_devices, 1);
+  m_share = new QPushButton(tr("共享本机主屏"));
+  m_watch = new QPushButton(tr("查看对方"));
+  m_stop = new QPushButton(tr("停止共享"));
+  m_share->setObjectName("shareScreen");
+  m_watch->setObjectName("watchScreen");
+  m_stop->setObjectName("stopScreen");
+  for (auto *button : {m_share, m_watch, m_stop})
+    row->addWidget(button);
+  layout->addLayout(row);
+  m_allow = new QCheckBox(tr("本次允许对方控制键鼠（可操作整个桌面）"));
+  layout->addWidget(m_allow);
+  m_status = new QLabel;
+  m_status->setTextFormat(Qt::PlainText);
+  m_status->setWordWrap(true);
+  layout->addWidget(m_status);
+  layout->addStretch();
+  connect(m_share, &QPushButton::clicked, this, [this] { start(true); });
+  connect(m_watch, &QPushButton::clicked, this, [this] { start(false); });
+  connect(m_stop, &QPushButton::clicked, this, [this] { finish(tr("已停止")); });
+  connect(m_devices, &QComboBox::currentIndexChanged, this, [this] { m_allow->setChecked(false); });
+  connect(&m_link, &ScreenLink::ended, this, &ScreenPanel::finish);
+  connect(&m_link, &ScreenLink::packet, this, &ScreenPanel::receive);
+  connect(&m_link, &ScreenLink::ready, this, [this] {
+    if (!m_serving || m_ready || !m_screen) {
+      finish(tr("屏幕会话状态无效"));
+      return;
+    }
+    m_ready = true;
+    qInfo("Screen sharing: viewer authenticated, control permission=%d", int(m_control));
+    updateAccess();
+    m_timer.start(100);
+    capture();
+  });
+  connect(&m_timer, &QTimer::timeout, this, &ScreenPanel::capture);
+  connect(qApp, &QGuiApplication::primaryScreenChanged, this, [this] {
+    if (m_serving)
+      finish(tr("主显示器已变更，请重新共享"));
+  });
+  refresh();
+}
+
+ScreenPanel::~ScreenPanel()
+{
+  finish({});
+}
+
+void ScreenPanel::reset()
+{
+  finish(tr("连接已结束"));
+  m_crossing = false;
+  routes("{}");
+}
+
+void ScreenPanel::routes(const QByteArray &json)
+{
+  const auto devices = QJsonDocument::fromJson(json).object();
+  if ((m_serving || m_link.active()) && devices.value(m_target).toObject() != m_route)
+    finish(tr("设备已断开或身份已改变"));
+  if (m_routes == devices)
+    return;
+  m_routes = devices;
+  const auto previous = m_devices->currentData();
+  m_devices->clear();
+  for (auto i = devices.begin(); i != devices.end(); ++i) {
+    const auto route = i.value().toObject();
+    if (route["pin"].toString().size() != 64)
+      continue;
+    const auto label = i.key().isEmpty() ? tr("主机") : i.key();
+    m_devices->addItem(label + "  ·  " + route["ip"].toString(), i.key());
+  }
+  qInfo("Screen sharing: %d eligible device(s)", m_devices->count());
+  const auto old = m_devices->findData(previous);
+  if (m_devices->count())
+    m_devices->setCurrentIndex(qMax(0, old));
+  refresh();
+}
+
+void ScreenPanel::refresh()
+{
+  const bool idle = !m_serving && !m_link.active();
+  const bool available = idle && m_devices->count();
+  m_devices->setEnabled(available);
+  m_allow->setEnabled(available);
+  m_share->setEnabled(available);
+  m_watch->setEnabled(available);
+  m_stop->setVisible(!idle);
+  m_stop->setText(m_serving ? tr("停止共享") : tr("结束查看"));
+  if (!m_devices->count())
+    m_status->setText(tr("需要双方使用局域网或网线直连，开启 TLS 和证书验证。蓝牙模式不可用。"));
+  else if (idle)
+    m_status->setText(tr("共享默认关闭。查看窗口按 F11 切换全屏，Esc 释放控制。"));
+}
+
+void ScreenPanel::start(bool share)
+{
+  if (m_serving || m_link.active() || m_devices->currentIndex() < 0)
+    return;
+  m_target = m_devices->currentData().toString();
+  m_route = m_routes.value(m_target).toObject();
+  if (!Settings::value(Settings::Security::TlsEnabled).toBool() ||
+      Settings::value(Settings::Bluetooth::Enabled).toBool()) {
+    finish(tr("仅支持加密的局域网连接"));
+    return;
+  }
+  m_serving = share;
+  if (share) {
+    m_screen = QApplication::primaryScreen();
+    m_control = m_allow->isChecked();
+#ifdef Q_OS_LINUX
+    if (QApplication::platformName().startsWith("wayland") ||
+        (QApplication::platformName() == "xcb" && qEnvironmentVariable("XDG_SESSION_TYPE") == "wayland")) {
+#ifdef DC_SHARE_PORTAL
+      m_portal = new PortalScreen(this);
+      connect(m_portal, &PortalScreen::opened, this, &ScreenPanel::openLink);
+      connect(m_portal, &PortalScreen::failed, this, [this] {
+        finish(tr("系统共享已结束或未获授权，请检查 PipeWire 和 GStreamer 插件。"));
+      });
+      refresh();
+      m_status->setText(tr("请在系统窗口中选择一个显示器并授权。"));
+      m_portal->start(m_control);
+#else
+      finish(tr("此构建未启用 Wayland 采集，请使用 X11 或安装带 GStreamer 的版本。"));
+#endif
+      return;
+    }
+#endif
+  }
+  openLink();
+}
+
+void ScreenPanel::openLink()
+{
+  const bool share = m_serving;
+  if (share) {
+    if (!m_screen || (m_control && !m_input.open(m_portal))) {
+      finish(tr("无法启动屏幕或键鼠控制，请检查桌面会话"));
+      return;
+    }
+  }
+  const auto pem = Settings::value(Settings::Security::Certificate).toString();
+  if (!m_link.start(m_route, pem, share)) {
+    finish(tr("无法启动，请检查本地证书、网卡和 TCP 24809 端口。"));
+    return;
+  }
+  if (!m_link.active())
+    return;
+  refresh();
+  if (!share) {
+    m_status->setText(tr("正在连接对方屏幕…"));
+    return;
+  }
+  m_banner = new QDialog(nullptr, Qt::WindowStaysOnTopHint | Qt::Tool);
+  m_banner->setWindowTitle("DeskConnect");
+  auto *row = new QHBoxLayout(m_banner);
+  m_indicator = new QLabel;
+  m_indicator->setTextFormat(Qt::PlainText);
+  row->addWidget(m_indicator);
+  auto *stop = new QPushButton(tr("停止共享"));
+  row->addWidget(stop);
+  connect(stop, &QPushButton::clicked, m_banner, &QDialog::reject);
+  connect(m_banner, &QDialog::finished, this, [this] { finish(tr("共享已停止")); });
+  m_status->setText(tr("等待 %1 查看 · 60 秒内有效").arg(m_devices->currentText()));
+  m_indicator->setText(m_status->text());
+  m_banner->adjustSize();
+  m_banner->move(m_screen->availableGeometry().topLeft() + QPoint(20, 20));
+  m_banner->show();
+}
+
+void ScreenPanel::finish(const QString &reason)
+{
+  if (m_serving || m_ready || m_link.active())
+    qInfo() << "Screen sharing ended:" << reason;
+  ++m_generation;
+  m_timer.stop();
+  m_link.stop();
+  m_input.close();
+#ifdef DC_SHARE_PORTAL
+  if (m_portal) {
+    m_portal->disconnect(this);
+    m_portal->deleteLater();
+    m_portal = nullptr;
+  }
+#endif
+  m_screen.clear();
+  m_serving = m_ready = m_control = m_busy = m_ack = false;
+  m_allow->setChecked(false);
+  for (QWidget *w : {static_cast<QWidget *>(m_view.data()), static_cast<QWidget *>(m_banner.data())}) {
+    if (w) {
+      w->disconnect(this);
+      w->hide();
+      w->deleteLater();
+    }
+  }
+  m_view.clear();
+  m_indicator.clear();
+  m_banner.clear();
+  refresh();
+  m_status->setText(reason);
+}
+
+void ScreenPanel::crossing(bool active)
+{
+  if (m_crossing == active)
+    return;
+  m_crossing = active;
+  if (m_ready)
+    updateAccess();
+}
+
+void ScreenPanel::updateAccess()
+{
+  const bool allow = m_control && !m_crossing;
+  if (m_serving) {
+    if (!allow)
+      m_input.release();
+    const auto text = tr("正在共享给 %1 · %2")
+                          .arg(
+                              m_devices->currentText(), allow       ? tr("允许控制")
+                                                        : m_control ? tr("跨屏中，控制已暂停")
+                                                                    : tr("仅查看")
+                          );
+    m_status->setText(text);
+    if (m_indicator) {
+      m_indicator->setText(text);
+      m_banner->adjustSize();
+    }
+    m_link.send(allow ? 'C' : 'V');
+  } else if (m_view)
+    m_view->allowControl(allow);
+}
+
+QByteArray ScreenPanel::encode(QImage image)
+{
+  if (image.width() > 1600 || image.height() > 1000)
+    image = image.scaled(1600, 1000, Qt::KeepAspectRatio, Qt::FastTransformation);
+  QByteArray bytes;
+  QBuffer buffer(&bytes);
+  buffer.open(QIODevice::WriteOnly);
+  if (!image.save(&buffer, "JPEG", 70))
+    return {};
+  return bytes;
+}
+
+QImage ScreenPanel::decode(QByteArray data)
+{
+  QBuffer buffer(&data);
+  buffer.open(QIODevice::ReadOnly);
+  QImageReader reader(&buffer, "jpeg");
+  reader.setAutoDetectImageFormat(false);
+  const auto size = reader.size();
+  if (size.isEmpty() || size.width() > 1600 || size.height() > 1000)
+    return {};
+  return reader.read();
+}
+
+void ScreenPanel::capture()
+{
+  if (!m_ready || !m_serving || m_busy || m_ack)
+    return;
+  if (!m_screen || m_screen != QApplication::primaryScreen()) {
+    finish(tr("显示器已断开"));
+    return;
+  }
+  QImage image;
+#ifdef DC_SHARE_PORTAL
+  if (m_portal) {
+    image = m_portal->frame();
+    if (image.isNull())
+      return;
+  } else
+#endif
+  {
+    const auto bounds = m_screen->geometry();
+    image = m_screen->grabWindow(0, 0, 0, bounds.width(), bounds.height()).toImage();
+    const auto cursor = QCursor::pos();
+    if (!image.isNull() && bounds.contains(cursor)) {
+      QPainter painter(&image);
+      painter.setRenderHint(QPainter::Antialiasing);
+      painter.setPen(QPen(Qt::black, 3));
+      painter.drawEllipse(cursor - bounds.topLeft(), 7, 7);
+      painter.setPen(QPen(Qt::white, 1.5));
+      painter.drawEllipse(cursor - bounds.topLeft(), 7, 7);
+    }
+  }
+  if (image.isNull()) {
+    finish(tr("无法读取桌面，已停止共享"));
+    return;
+  }
+  m_busy = true;
+  auto *job = new QFutureWatcher<QByteArray>(this);
+  connect(job, &QFutureWatcherBase::finished, this, [this, job, generation = m_generation] {
+    job->deleteLater();
+    if (generation != m_generation)
+      return;
+    m_busy = false;
+    const auto bytes = job->result();
+    if (bytes.isEmpty()) {
+      finish(tr("JPEG 编码失败"));
+      return;
+    }
+    // Keep a single in-flight frame and pace large frames to roughly 2 MiB/s.
+    m_timer.setInterval(qMax(100, int(bytes.size() / 2048)));
+    m_ack = true;
+    m_link.send('F', bytes);
+  });
+  job->setFuture(QtConcurrent::run(&ScreenPanel::encode, image));
+}
+
+void ScreenPanel::sendInput(char type, int a, int b)
+{
+  if (!m_ready || m_serving || (type != 'R' && (!m_control || m_crossing)))
+    return;
+  QByteArray data(8, Qt::Uninitialized);
+  qToBigEndian<qint32>(a, data.data());
+  qToBigEndian<qint32>(b, data.data() + 4);
+  m_link.send(type, data);
+}
+
+void ScreenPanel::receive(char type, const QByteArray &data)
+{
+  if (m_serving && m_ready) {
+    if (type == 'A' && data.isEmpty() && m_ack) {
+      m_ack = false;
+      return;
+    }
+    if (data.size() == 8 && QByteArray("MKBWR").contains(type)) {
+      if (type == 'R')
+        m_input.release();
+      else if (m_control && !m_crossing && m_screen)
+        m_input.apply(
+            type, qFromBigEndian<qint32>(data.constData()), qFromBigEndian<qint32>(data.constData() + 4),
+            m_screen->geometry()
+        );
+      return;
+    }
+  } else if (!m_serving) {
+    if ((type == 'V' || type == 'C') && data.isEmpty()) {
+      m_ready = true;
+      m_control = type == 'C';
+      if (!m_view) {
+        m_view = new ScreenView;
+        m_view->setObjectName("remoteScreen");
+        m_view->setWindowTitle(tr("DeskConnect · %1").arg(m_devices->currentText()));
+        connect(m_view, &ScreenView::dismissed, this, [this] { finish(tr("已结束查看")); });
+        connect(m_view, &ScreenView::input, this, &ScreenPanel::sendInput);
+        m_status->setText(tr("正在查看 %1").arg(m_devices->currentText()));
+        m_view->show();
+      }
+      updateAccess();
+      return;
+    }
+    if (type == 'F' && m_ready && !m_busy && m_view) {
+      m_busy = true;
+      auto *job = new QFutureWatcher<QImage>(this);
+      connect(job, &QFutureWatcherBase::finished, this, [this, job, generation = m_generation] {
+        job->deleteLater();
+        if (generation != m_generation || !m_view)
+          return;
+        m_busy = false;
+        const auto frame = job->result();
+        if (frame.isNull()) {
+          finish(tr("画面解码失败"));
+          return;
+        }
+        if (!m_view->hasFrame())
+          qInfo("Screen sharing: received first frame, %d x %d", frame.width(), frame.height());
+        m_view->display(frame);
+        m_link.send('A');
+      });
+      job->setFuture(QtConcurrent::run(&ScreenPanel::decode, data));
+      return;
+    }
+  }
+  finish(tr("收到无效的屏幕消息，已停止"));
+}

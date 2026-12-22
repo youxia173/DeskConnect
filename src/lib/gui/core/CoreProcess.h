@@ -98,6 +98,7 @@ Q_SIGNALS:
   void secureSocket(bool enabled);
   void daemonIpcClientConnectionFailed();
   void peerBind(const QString &address);
+  void screenRoutes(const QByteArray &routes);
   void peerRoster(const QByteArray &roster);
   void inputFocus(const QString &name);
   void connectedClientsChanged(const QStringList &clients);

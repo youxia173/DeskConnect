@@ -796,6 +796,8 @@ void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString
     setConnectionState(state);
   } else if (command == "peerBind") {
     Q_EMIT peerBind(args);
+  } else if (command == "screenRoutes") {
+    Q_EMIT screenRoutes(QByteArray::fromBase64(args.toLatin1(), QByteArray::Base64UrlEncoding));
   } else if (command == "peerRoster") {
     Q_EMIT peerRoster(QByteArray::fromBase64(args.toLatin1(), QByteArray::Base64UrlEncoding));
   } else if (command == "inputFocus") {

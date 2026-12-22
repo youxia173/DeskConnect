@@ -3,6 +3,7 @@
 #include "StyleUtils.h"
 #include "filetransfer/FileTransfer.h"
 #include "peer/PeerFiles.h"
+#include "share/ScreenPanel.h"
 #include "ui_MainWindow.h"
 #include "widgets/FileTransferProgressPanel.h"
 
@@ -198,6 +199,23 @@ void MainWindow::setupConsole()
   layout->addLayout(footer);
   tabs->addTab(scroll, tr("控制台"));
   tabs->addTab(connectionPage, tr("连接设置"));
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+  auto *sharing = new ScreenPanel(tabs);
+  tabs->addTab(sharing, tr("屏幕共享"));
+  connect(&m_coreProcess, &CoreProcess::screenRoutes, sharing, &ScreenPanel::routes);
+  connect(&m_coreProcess, &CoreProcess::connectionStateChanged, sharing, [sharing](ConnectionState state) {
+    if (state != ConnectionState::Connected)
+      sharing->reset();
+  });
+  connect(&m_coreProcess, &CoreProcess::processStateChanged, sharing, [sharing](ProcessState state) {
+    if (state == ProcessState::Stopping || state == ProcessState::Stopped)
+      sharing->reset();
+  });
+  connect(&m_coreProcess, &CoreProcess::inputFocus, sharing, [this, sharing](const QString &name) {
+    const bool host = m_coreProcess.mode() == CoreMode::Server;
+    sharing->crossing(!name.isEmpty() && (!host || name != Settings::value(Settings::Core::ComputerName).toString()));
+  });
+#endif
   tabs->setCurrentWidget(connectionPage);
   auto *appearance = new QWidget(tabs);
   auto *appearanceLayout = new QHBoxLayout(appearance);

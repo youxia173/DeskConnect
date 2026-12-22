@@ -876,6 +876,12 @@ void ServerProxy::resetOptions()
 
 void ServerProxy::registerPeerFiles(int port)
 {
+  if (port == -1) {
+    const auto screenRoute = SecureSocket::peerRoute(m_stream, true);
+    ipcSendToClient("screenRoutes", QString::fromLatin1(
+        QJsonDocument(QJsonObject{{QString(), screenRoute}}).toJson(QJsonDocument::Compact)
+            .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals)));
+  }
   if (m_peerBindAddress.isEmpty())
     return;
   if (port == -1) {
@@ -899,12 +905,13 @@ void ServerProxy::setOptions()
 
   // forward
   m_client->setOptions(options);
-
+  m_peerBindAddress.clear();
   for (size_t i = 0; i + 1 < options.size(); i += 2) {
-    if (options[i] == kOptionPeerFiles && options[i + 1] == 1 && deskflow::isFileTransferEnabled()) {
+    if (options[i] == kOptionPeerFiles && options[i + 1] == 1 && deskflow::isFileTransferEnabled())
       m_peerBindAddress = SecureSocket::peerRoute(m_stream)["local"].toString();
-      registerPeerFiles(-1);
-    }
+  }
+  registerPeerFiles(-1);
+  for (size_t i = 0; i + 1 < options.size(); i += 2) {
     if (options[i] == kOptionClipboardFiles && options[i + 1] == 1 && !m_clipboardFiles) {
       m_clipboardFiles = std::make_unique<deskflow::ClipboardFiles>(
           m_events, m_client->getScreen()->getPlatformScreen(),

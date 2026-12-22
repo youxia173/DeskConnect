@@ -49,7 +49,7 @@ struct Ssl
 #include <sys/socket.h>
 #endif
 
-QJsonObject SecureSocket::peerRoute(deskflow::IStream *stream)
+QJsonObject SecureSocket::peerRoute(deskflow::IStream *stream, bool direct)
 {
   auto *filter = dynamic_cast<StreamFilter *>(stream);
   auto *socket = filter ? dynamic_cast<SecureSocket *>(filter->getStream()) : nullptr;
@@ -71,7 +71,8 @@ QJsonObject SecureSocket::peerRoute(deskflow::IStream *stream)
     return {};
   const QHostAddress a(QHostAddress(reinterpret_cast<sockaddr *>(&local)).toIPv4Address());
   const QHostAddress b(QHostAddress(reinterpret_cast<sockaddr *>(&remote)).toIPv4Address());
-  if (!a.isPrivateUse() || !b.isPrivateUse() || a.isLoopback() || b.isLoopback())
+  if (!(direct && a.isLinkLocal() && b.isLinkLocal()) &&
+      (!a.isPrivateUse() || !b.isPrivateUse() || a.isLoopback() || b.isLoopback()))
     return {};
   const auto *certificate = SSL_get0_peer_certificate(ssl);
   if (!certificate)

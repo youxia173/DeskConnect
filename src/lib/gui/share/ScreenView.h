@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
+#pragma once
+#include <QCheckBox>
+#include <QImage>
+#include <QWidget>
+
+class ScreenView final : public QWidget
+{
+  Q_OBJECT
+public:
+  ScreenView();
+  void display(const QImage &image);
+  bool hasFrame() const
+  {
+    return !m_image.isNull();
+  }
+  void allowControl(bool allowed);
+  static QRect fit(QSize source, QRect target);
+  static QPoint normalized(QRect area, QPoint p);
+
+Q_SIGNALS:
+  void input(char type, int a, int b);
+  void dismissed();
+
+protected:
+  bool event(QEvent *event) override;
+  void paintEvent(QPaintEvent *) override;
+  void resizeEvent(QResizeEvent *) override;
+  void closeEvent(QCloseEvent *) override;
+
+private:
+  QImage m_image;
+  QWidget *m_strip;
+  QCheckBox *m_control;
+  bool m_drag = false;
+  void releaseInput();
+};

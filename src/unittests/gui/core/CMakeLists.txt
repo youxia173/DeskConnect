@@ -24,6 +24,14 @@ create_test(
 )
 
 create_test(
+  NAME ScreenShareTests
+  DEPENDS gui
+  SOURCE ScreenShareTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/gui"
+)
+set_tests_properties(ScreenShareTests PROPERTIES TIMEOUT 60)
+
+create_test(
   NAME PeerFilesTests
   DEPENDS gui
   SOURCE PeerFilesTests.cpp

@@ -30,7 +30,7 @@ class SecureSocket : public TCPSocket
 {
 public:
   // Populated only for an authenticated live core connection on a private LAN.
-  static QJsonObject peerRoute(deskflow::IStream *stream);
+  static QJsonObject peerRoute(deskflow::IStream *stream, bool direct = false);
   SecureSocket(
       IEventQueue *events, SocketMultiplexer *socketMultiplexer, IArchNetwork::AddressFamily family,
       SecurityLevel securityLevel = SecurityLevel::Encrypted

@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
+#pragma once
+#include "ScreenInput.h"
+#include "ScreenLink.h"
+#include "ScreenView.h"
+#include <QPointer>
+#include <QScreen>
+#include <QWidget>
+
+class QComboBox;
+class QLabel;
+class QPushButton;
+class QCheckBox;
+class QDialog;
+
+class ScreenPanel final : public QWidget
+{
+public:
+  explicit ScreenPanel(QWidget *parent);
+  ~ScreenPanel() override;
+  void routes(const QByteArray &json);
+  void crossing(bool active);
+  void reset();
+  static QByteArray encode(QImage image);
+  static QImage decode(QByteArray data);
+
+private:
+  void start(bool share);
+  void openLink();
+  void finish(const QString &reason);
+  void receive(char type, const QByteArray &data);
+  void capture();
+  void sendInput(char type, int a, int b);
+  void updateAccess();
+  void refresh();
+  QJsonObject m_routes, m_route;
+  QString m_target;
+  QComboBox *m_devices;
+  QLabel *m_status;
+  QPushButton *m_share, *m_watch, *m_stop;
+  QCheckBox *m_allow;
+  QPointer<QDialog> m_banner;
+  QPointer<QLabel> m_indicator;
+  QPointer<ScreenView> m_view;
+  QPointer<QScreen> m_screen;
+  PortalScreen *m_portal = nullptr;
+  ScreenLink m_link;
+  ScreenInput m_input;
+  QTimer m_timer;
+  quint64 m_generation = 0;
+  bool m_serving = false, m_ready = false, m_control = false, m_crossing = false;
+  bool m_busy = false, m_ack = false;
+};
