@@ -142,6 +142,13 @@ bool ScreenInput::open(PortalScreen *portal)
   return m_open;
 }
 
+#ifdef Q_OS_WIN
+bool ScreenInput::submit(INPUT &input)
+{
+  return SendInput(1, &input, sizeof(input)) == 1;
+}
+#endif
+
 void ScreenInput::apply(char type, int a, int b, const QRect &geometry)
 {
   if (!m_open)
@@ -200,7 +207,22 @@ void ScreenInput::apply(char type, int a, int b, const QRect &geometry)
     input.mi.mouseData = DWORD(qBound(-1200, a, 1200));
   } else
     return;
-  SendInput(1, &input, sizeof(input));
+  SetLastError(ERROR_SUCCESS);
+  if (m_submit(input)) {
+    ++m_stats.accepted;
+  } else {
+    m_stats.error = GetLastError();
+    ++m_stats.rejected;
+    // A rejected press must not suppress a later press as a duplicate.
+    // Retain failed releases so the normal release path can retry them.
+    if (type == 'K' || type == 'B') {
+      auto &held = type == 'K' ? m_keys : m_buttons;
+      if (down)
+        held.remove(a);
+      else
+        held.insert(a);
+    }
+  }
 #elif defined(DC_CAPTURE_X11)
   auto *d = static_cast<Display *>(m_display);
   if (type == 'K') {
@@ -242,4 +264,7 @@ void ScreenInput::close()
   m_display = nullptr;
   m_portal = nullptr;
   m_open = false;
+  m_keys.clear();
+  m_buttons.clear();
+  m_stats = {};
 }

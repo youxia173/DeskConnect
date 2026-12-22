@@ -3,6 +3,7 @@
 #include "ScreenInput.h"
 #include "ScreenLink.h"
 #include "ScreenView.h"
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QScreen>
 #include <QWidget>
@@ -24,6 +25,10 @@ public:
   static QImage decode(QByteArray data);
 
 private:
+  friend class ScreenShareTests;
+#ifdef Q_OS_WIN
+  static QImage capturePrimaryDesktop();
+#endif
   void start(bool share);
   void openLink();
   void finish(const QString &reason);
@@ -32,6 +37,11 @@ private:
   void sendInput(char type, int a, int b);
   void updateAccess();
   void refresh();
+  void trace(const QString &event);
+  QTimer m_diagnostics;
+  QElapsedTimer m_phase;
+  quint64 m_frames = 0, m_inputs = 0, m_blocked = 0, m_releases = 0;
+  qint64 m_maxWork = 0, m_maxAck = 0;
   QJsonObject m_routes, m_route;
   QString m_target;
   class WebShare *m_web = nullptr;

@@ -10,7 +10,9 @@
 #include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDialog>
+#include <QFile>
 #include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QImageReader>
@@ -21,6 +23,56 @@
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtEndian>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+// The primary desktop starts at (0, 0) in physical pixels. Only thread-local
+// GDI objects are used here; QScreen and widgets stay on the GUI thread.
+QImage ScreenPanel::capturePrimaryDesktop()
+{
+  const int width = GetSystemMetrics(SM_CXSCREEN), height = GetSystemMetrics(SM_CYSCREEN);
+  if (width <= 0 || height <= 0 || qint64(width) * height > 64000000)
+    return {};
+  HDC desktop = GetDC(nullptr);
+  if (!desktop)
+    return {};
+  HDC dc = CreateCompatibleDC(desktop);
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  info.bmiHeader.biWidth = width;
+  info.bmiHeader.biHeight = -height;
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  void *bits = nullptr;
+  HBITMAP bitmap = CreateDIBSection(desktop, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+  QImage result;
+  if (dc && bitmap && bits) {
+    auto old = SelectObject(dc, bitmap);
+    if (old && BitBlt(dc, 0, 0, width, height, desktop, 0, 0, SRCCOPY | CAPTUREBLT)) {
+      GdiFlush();
+      result = QImage(static_cast<uchar *>(bits), width, height, QImage::Format_RGB32).copy();
+    }
+    if (old)
+      SelectObject(dc, old);
+  }
+  if (bitmap)
+    DeleteObject(bitmap);
+  if (dc)
+    DeleteDC(dc);
+  ReleaseDC(nullptr, desktop);
+  POINT cursor{};
+  if (!result.isNull() && GetCursorPos(&cursor) && result.rect().contains(cursor.x, cursor.y)) {
+    QPainter p(&result);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QPoint pos(cursor.x, cursor.y);
+    p.setPen(QPen(Qt::black, 3));
+    p.drawEllipse(pos, 7, 7);
+    p.setPen(QPen(Qt::white, 1.5));
+    p.drawEllipse(pos, 7, 7);
+  }
+  return result;
+}
+#endif
 
 ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
 {
@@ -103,6 +155,7 @@ ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
     capture();
   });
   connect(&m_timer, &QTimer::timeout, this, &ScreenPanel::capture);
+  connect(&m_diagnostics, &QTimer::timeout, this, [this] { trace("sample"); });
   connect(qApp, &QGuiApplication::primaryScreenChanged, this, [this] {
     if (m_serving)
       finish(tr("主显示器已变更，请重新共享"));
@@ -176,6 +229,9 @@ void ScreenPanel::start(bool share)
     return;
   }
   m_serving = share;
+  m_inputs = m_frames = m_blocked = m_releases = 0;
+  m_maxWork = m_maxAck = 0;
+  m_phase.invalidate();
   if (share) {
     m_screen = QApplication::primaryScreen();
     m_control = m_allow->isChecked();
@@ -239,10 +295,46 @@ void ScreenPanel::openLink()
   m_banner->show();
 }
 
+void ScreenPanel::trace(const QString &event)
+{
+  const auto stats = m_input.stats();
+  const auto line =
+      QStringLiteral("ScreenShare %1 %2 allowed=%3 crossing=%4 frames=%5 inputs=%6 blocked=%7 releases=%8 "
+                     "winAccepted=%9 winRejected=%10 lastError=%11 busy=%12 awaitingAck=%13 phaseMs=%14 "
+                     "maxWorkMs=%15 maxAckMs=%16 minimized=%17")
+          .arg(m_serving ? "sender" : "viewer", event)
+          .arg(m_control)
+          .arg(m_crossing)
+          .arg(m_frames)
+          .arg(m_inputs)
+          .arg(m_blocked)
+          .arg(m_releases)
+          .arg(stats.accepted)
+          .arg(stats.rejected)
+          .arg(stats.error)
+          .arg(m_busy)
+          .arg(m_ack)
+          .arg(m_phase.isValid() ? m_phase.elapsed() : 0)
+          .arg(m_maxWork)
+          .arg(m_maxAck)
+          .arg(window()->isMinimized());
+  m_maxWork = m_maxAck = 0;
+  qInfo().noquote() << line;
+  // The GUI log panel is separate from the core log exported by Save As.
+  if (Settings::value(Settings::Log::ToFile).toBool() && qApp->platformName() != "offscreen") {
+    QFile log(Settings::value(Settings::Log::File).toString());
+    if (log.open(QIODevice::WriteOnly | QIODevice::Append))
+      log.write(("[" + QDateTime::currentDateTime().toString(Qt::ISODateWithMs) + "] INFO: " + line + "\n").toUtf8());
+  }
+}
+
 void ScreenPanel::finish(const QString &reason)
 {
   if (m_serving || m_ready || m_link.active())
     qInfo() << "Screen sharing ended:" << reason;
+  m_diagnostics.stop();
+  if (m_ready)
+    trace("end");
   ++m_generation;
   m_timer.stop();
   m_link.stop();
@@ -283,6 +375,9 @@ void ScreenPanel::crossing(bool active)
 void ScreenPanel::updateAccess()
 {
   const bool allow = m_control && !m_crossing;
+  if (!m_diagnostics.isActive())
+    m_diagnostics.start(3000);
+  trace("access");
   if (m_serving) {
     if (!allow)
       m_input.release();
@@ -325,30 +420,37 @@ void ScreenPanel::capture()
     finish(tr("显示器已断开"));
     return;
   }
+  m_phase.start();
   QImage image;
-#ifdef DC_SHARE_PORTAL
-  if (m_portal) {
-    image = m_portal->frame();
-    if (image.isNull())
-      return;
-  } else
+#ifdef Q_OS_WIN
+  const bool nativeDesktop = QApplication::platformName() == "windows";
+  if (!nativeDesktop)
 #endif
   {
-    const auto bounds = m_screen->geometry();
-    image = m_screen->grabWindow(0, 0, 0, bounds.width(), bounds.height()).toImage();
-    const auto cursor = QCursor::pos();
-    if (!image.isNull() && bounds.contains(cursor)) {
-      QPainter painter(&image);
-      painter.setRenderHint(QPainter::Antialiasing);
-      painter.setPen(QPen(Qt::black, 3));
-      painter.drawEllipse(cursor - bounds.topLeft(), 7, 7);
-      painter.setPen(QPen(Qt::white, 1.5));
-      painter.drawEllipse(cursor - bounds.topLeft(), 7, 7);
+#ifdef DC_SHARE_PORTAL
+    if (m_portal) {
+      image = m_portal->frame();
+      if (image.isNull())
+        return;
+    } else
+#endif
+    {
+      const auto bounds = m_screen->geometry();
+      image = m_screen->grabWindow(0, 0, 0, bounds.width(), bounds.height()).toImage();
+      const auto cursor = QCursor::pos();
+      if (!image.isNull() && bounds.contains(cursor)) {
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(Qt::black, 3));
+        painter.drawEllipse(cursor - bounds.topLeft(), 7, 7);
+        painter.setPen(QPen(Qt::white, 1.5));
+        painter.drawEllipse(cursor - bounds.topLeft(), 7, 7);
+      }
     }
-  }
-  if (image.isNull()) {
-    finish(tr("无法读取桌面，已停止共享"));
-    return;
+    if (image.isNull()) {
+      finish(tr("无法读取桌面，已停止共享"));
+      return;
+    }
   }
   m_busy = true;
   auto *job = new QFutureWatcher<QByteArray>(this);
@@ -357,16 +459,27 @@ void ScreenPanel::capture()
     if (generation != m_generation)
       return;
     m_busy = false;
+    m_maxWork = qMax(m_maxWork, m_phase.elapsed());
     const auto bytes = job->result();
     if (bytes.isEmpty()) {
-      finish(tr("JPEG 编码失败"));
+      finish(tr("无法采集或编码桌面画面"));
       return;
     }
     // At most one in-flight frame, with headroom for the input connection.
     m_timer.setInterval(qBound(100, int(bytes.size() / 4096), 2000));
+    m_phase.start();
     m_ack = true;
     m_link.send('F', bytes);
   });
+#ifdef Q_OS_WIN
+  if (nativeDesktop) {
+    job->setFuture(QtConcurrent::run([quality = ShareQuality::selected(m_quality),
+                                      legacy = !m_link.supportsHighResolution()] {
+      return ShareQuality::encode(capturePrimaryDesktop(), quality, legacy);
+    }));
+    return;
+  }
+#endif
   job->setFuture(QtConcurrent::run(
       &ShareQuality::encode, image, ShareQuality::selected(m_quality), !m_link.supportsHighResolution()
   ));
@@ -376,6 +489,10 @@ void ScreenPanel::sendInput(char type, int a, int b)
 {
   if (!m_ready || m_serving || (type != 'R' && (!m_control || m_crossing)))
     return;
+  if (type == 'R')
+    ++m_releases;
+  else
+    ++m_inputs;
   QByteArray data(8, Qt::Uninitialized);
   qToBigEndian<qint32>(a, data.data());
   qToBigEndian<qint32>(b, data.data() + 4);
@@ -386,17 +503,27 @@ void ScreenPanel::receive(char type, const QByteArray &data)
 {
   if (m_serving && m_ready) {
     if (type == 'A' && data.isEmpty() && m_ack) {
+      m_maxAck = qMax(m_maxAck, m_phase.elapsed());
+      ++m_frames;
       m_ack = false;
       return;
     }
     if (data.size() == 8 && QByteArray("MKBWR").contains(type)) {
-      if (type == 'R')
+      if (type == 'R') {
+        ++m_releases;
         m_input.release();
-      else if (m_control && !m_crossing && m_screen)
+      } else if (m_control && !m_crossing && m_screen) {
+        ++m_inputs;
+        const auto before = m_input.stats();
         m_input.apply(
             type, qFromBigEndian<qint32>(data.constData()), qFromBigEndian<qint32>(data.constData() + 4),
             m_screen->geometry()
         );
+        if (!before.rejected && m_input.stats().rejected)
+          trace("first-input-failure");
+      } else {
+        ++m_blocked;
+      }
       return;
     }
   } else if (!m_serving) {
@@ -416,6 +543,7 @@ void ScreenPanel::receive(char type, const QByteArray &data)
       return;
     }
     if (type == 'F' && m_ready && !m_busy && m_view) {
+      m_phase.start();
       m_busy = true;
       auto *job = new QFutureWatcher<QImage>(this);
       connect(job, &QFutureWatcherBase::finished, this, [this, job, generation = m_generation] {
@@ -430,6 +558,8 @@ void ScreenPanel::receive(char type, const QByteArray &data)
         }
         if (!m_view->hasFrame())
           qInfo("Screen sharing: received first frame, %d x %d", frame.width(), frame.height());
+        ++m_frames;
+        m_maxWork = qMax(m_maxWork, m_phase.elapsed());
         m_view->display(frame);
         m_link.send('A');
       });

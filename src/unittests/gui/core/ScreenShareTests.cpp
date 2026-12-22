@@ -20,6 +20,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #ifdef Q_OS_WIN
+#include <QtConcurrent/QtConcurrentRun>
 #include <windows.h>
 #endif
 
@@ -330,6 +331,47 @@ private Q_SLOTS:
     QVERIFY(!check->isChecked());
   }
 
+#ifdef Q_OS_WIN
+  void desktopWorker()
+  {
+    if (!qEnvironmentVariableIsSet("DC_TEST_SCREEN_WORKER") || qApp->platformName() != "windows")
+      return;
+    // Local, opt-in timing check. No connection, no image files.
+    auto job = QtConcurrent::run([] {
+      QElapsedTimer timer;
+      timer.start();
+      auto image = ScreenPanel::capturePrimaryDesktop();
+      const auto captured = timer.elapsed();
+      const auto bytes = ShareQuality::encode(image);
+      qInfo() << "Desktop worker" << image.size() << "capture ms" << captured << "total ms" << timer.elapsed();
+      return !image.isNull() && !bytes.isEmpty();
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(job.isFinished(), 6000);
+    QVERIFY(job.result());
+  }
+
+  void rejectedInput()
+  {
+    ScreenInput input;
+    input.m_submit = [](INPUT &) { SetLastError(ERROR_ACCESS_DENIED); return false; };
+    QVERIFY(input.open());
+    input.apply('B', Qt::LeftButton, 1, {});
+    QCOMPARE(input.stats().rejected, 1u);
+    QCOMPARE(input.stats().error, DWORD(ERROR_ACCESS_DENIED));
+    input.m_submit = [](INPUT &) { return true; };
+    input.apply('B', Qt::LeftButton, 1, {});
+    QCOMPARE(input.stats().accepted, 1u);
+    input.m_submit = [](INPUT &) { return false; };
+    input.apply('B', Qt::LeftButton, 0, {});
+    QCOMPARE(input.stats().rejected, 2u);
+    input.m_submit = [](INPUT &) { return true; };
+    input.release();
+    QCOMPARE(input.stats().accepted, 2u);
+    input.release();
+    QCOMPARE(input.stats().accepted, 2u);
+  }
+#endif
+
   void panelSession_data()
   {
     QTest::addColumn<bool>("control");
@@ -367,6 +409,10 @@ private Q_SLOTS:
     };
     bind(sender, temp.filePath("watch.pem"));
     bind(receiver, temp.filePath("share.pem"));
+#ifdef Q_OS_WIN
+    // This test never injects into the real desktop.
+    sender.m_input.m_submit = [](INPUT &) { return true; };
+#endif
     sender.show();
     receiver.show();
     sender.findChild<QCheckBox *>()->setChecked(control);
@@ -382,11 +428,23 @@ private Q_SLOTS:
     QTRY_VERIFY_WITH_TIMEOUT(viewer() && viewer()->hasFrame(), 6000);
     auto *quality = sender.findChild<QComboBox *>("shareQuality");
     QVERIFY(quality && quality->isEnabled());
+    const auto initialFrames = receiver.m_frames;
+    sender.showMinimized();
+    QVERIFY(sender.isMinimized());
     quality->setCurrentIndex(0);
-    QVERIFY(viewer()->windowTitle().contains("×"));
+    QTRY_VERIFY_WITH_TIMEOUT(receiver.m_frames >= initialFrames + 2, 4000);
+    QVERIFY(viewer() && viewer()->windowTitle().contains("×"));
     auto *check = viewer()->findChild<QCheckBox *>();
     QCOMPARE(check->isEnabled(), control);
     QCOMPARE(check->isChecked(), control);
+#ifdef Q_OS_WIN
+    if (control) {
+      const auto accepted = sender.m_input.stats().accepted;
+      QTest::mouseClick(viewer(), Qt::LeftButton, Qt::NoModifier, viewer()->contentsRect().center());
+      QTRY_VERIFY(sender.m_input.stats().accepted >= accepted + 4);
+      QVERIFY(sender.m_input.m_buttons.isEmpty());
+    }
+#endif
     sender.crossing(true);
     QTRY_VERIFY(!check->isEnabled());
     QVERIFY(!check->isChecked());
