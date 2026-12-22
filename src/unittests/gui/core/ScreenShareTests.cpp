@@ -10,6 +10,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QCheckBox>
+#include <QCloseEvent>
 #include <QLineEdit>
 #include <QSpinBox>
 #include <QBuffer>
@@ -332,6 +333,66 @@ private Q_SLOTS:
   }
 
 #ifdef Q_OS_WIN
+  void nativeTrayClose()
+  {
+    if (qApp->platformName() != "windows")
+      return;
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    Settings::setSettingsFile(temp.filePath("settings.ini"));
+    Settings::setStateFile(temp.filePath("state.ini"));
+    Settings::setValue(Settings::Log::File, temp.filePath("share.log"));
+    struct TrayWindow : QWidget {
+      int closes = 0;
+      bool spontaneous = false;
+      void closeEvent(QCloseEvent *event) override
+      {
+        ++closes;
+        spontaneous = event->spontaneous();
+        event->ignore();
+        hide();
+      }
+    } host;
+    ScreenPanel sender(&host);
+    host.setWindowFlags(Qt::Window | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
+    host.setAttribute(Qt::WA_ShowWithoutActivating);
+    host.setWindowOpacity(0);
+    host.resize(720, 400);
+    host.show();
+    QTest::qWait(80);
+    auto hwnd = reinterpret_cast<HWND>(host.winId());
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    QVERIFY(IsWindowVisible(hwnd));
+    QVERIFY(IsWindowEnabled(hwnd));
+    QCOMPARE(sender.window(), &host);
+    RECT bounds{};
+    QVERIFY(GetWindowRect(hwnd, &bounds));
+    auto locate = [&](int hit) {
+      for (int dy = 8; dy < 80; dy += 4)
+        for (int dx = 8; dx < 320; dx += 5) {
+          const QPoint point(bounds.right - dx, bounds.top + dy);
+          if (SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(point.x(), point.y())) == hit)
+            return point;
+        }
+      return QPoint();
+    };
+    const auto close = locate(HTCLOSE);
+    QVERIFY(!close.isNull());
+    QVERIFY(!sender.captionClick(0, close, true));
+    QVERIFY(sender.captionClick(host.winId(), close, true));
+    QVERIFY(sender.captionClick(0, close, false));
+    QVERIFY(sender.captionClick(host.winId(), close, true));
+    sender.releaseRemoteInput();
+    QVERIFY(!sender.captionClick(host.winId(), close, false));
+    QTest::qWait(30);
+    QCOMPARE(host.closes, 0);
+    QVERIFY(sender.captionClick(host.winId(), close, true));
+    QVERIFY(sender.captionClick(host.winId(), close, false));
+    QTRY_COMPARE_WITH_TIMEOUT(host.closes, 1, 1200);
+    QVERIFY(host.spontaneous);
+    QVERIFY(host.isHidden());
+  }
+
   void desktopWorker()
   {
     if (!qEnvironmentVariableIsSet("DC_TEST_SCREEN_WORKER") || qApp->platformName() != "windows")
@@ -434,6 +495,10 @@ private Q_SLOTS:
     quality->setCurrentIndex(0);
     QTRY_VERIFY_WITH_TIMEOUT(receiver.m_frames >= initialFrames + 2, 4000);
     QVERIFY(viewer() && viewer()->windowTitle().contains("×"));
+    const auto beforeHide = receiver.m_frames;
+    sender.hide();
+    QTRY_VERIFY_WITH_TIMEOUT(receiver.m_frames >= beforeHide + 2, 4000);
+    QVERIFY(sender.isHidden());
     auto *check = viewer()->findChild<QCheckBox *>();
     QCOMPARE(check->isEnabled(), control);
     QCOMPARE(check->isChecked(), control);

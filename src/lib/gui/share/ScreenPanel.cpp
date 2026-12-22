@@ -301,7 +301,7 @@ void ScreenPanel::trace(const QString &event)
   const auto line =
       QStringLiteral("ScreenShare %1 %2 allowed=%3 crossing=%4 frames=%5 inputs=%6 blocked=%7 releases=%8 "
                      "winAccepted=%9 winRejected=%10 lastError=%11 busy=%12 awaitingAck=%13 phaseMs=%14 "
-                     "maxWorkMs=%15 maxAckMs=%16 minimized=%17")
+                     "maxWorkMs=%15 maxAckMs=%16 minimized=%17 hidden=%18")
           .arg(m_serving ? "sender" : "viewer", event)
           .arg(m_control)
           .arg(m_crossing)
@@ -317,7 +317,8 @@ void ScreenPanel::trace(const QString &event)
           .arg(m_phase.isValid() ? m_phase.elapsed() : 0)
           .arg(m_maxWork)
           .arg(m_maxAck)
-          .arg(window()->isMinimized());
+          .arg(window()->isMinimized())
+          .arg(!window()->isVisible());
   m_maxWork = m_maxAck = 0;
   qInfo().noquote() << line;
   // The GUI log panel is separate from the core log exported by Save As.
@@ -338,6 +339,9 @@ void ScreenPanel::finish(const QString &reason)
   ++m_generation;
   m_timer.stop();
   m_link.stop();
+#ifdef Q_OS_WIN
+  m_captionHit = 0;
+#endif
   m_input.close();
 #ifdef DC_SHARE_PORTAL
   if (m_portal) {
@@ -380,7 +384,7 @@ void ScreenPanel::updateAccess()
   trace("access");
   if (m_serving) {
     if (!allow)
-      m_input.release();
+      releaseRemoteInput();
     auto text = tr("正在共享给 %1 · %2")
                     .arg(
                         m_devices->currentText(), allow       ? tr("允许控制")
@@ -499,6 +503,52 @@ void ScreenPanel::sendInput(char type, int a, int b)
   m_link.send(type, data);
 }
 
+void ScreenPanel::releaseRemoteInput()
+{
+#ifdef Q_OS_WIN
+  m_captionHit = 0;
+#endif
+  m_input.release();
+}
+
+#ifdef Q_OS_WIN
+bool ScreenPanel::captionClick(WId target, QPoint position, bool down)
+{
+  // DefWindowProc tracks caption presses in a nested loop until button-up.
+  // For our own window that can starve the very socket delivering the up.
+  // Never send a window command to another app or to a remote-provided HWND.
+  if (!down && !m_captionHit)
+    return false;
+  const auto self = window()->internalWinId();
+  const auto hwnd = reinterpret_cast<HWND>(self);
+  const auto point = MAKELPARAM(position.x(), position.y());
+  int hit = HTNOWHERE;
+  if (self && self == target && IsWindowVisible(hwnd) && IsWindowEnabled(hwnd))
+    hit = int(SendMessageW(hwnd, WM_NCHITTEST, 0, point));
+  if (down) {
+    if (m_captionHit)
+      return true;
+    if (hit != HTCLOSE && hit != HTMINBUTTON && hit != HTMAXBUTTON)
+      return false;
+    m_captionHit = hit;
+    return true;
+  }
+
+  const int pressed = m_captionHit;
+  m_captionHit = 0;
+  if (hit == pressed) {
+    const auto command = hit == HTCLOSE       ? SC_CLOSE
+                         : hit == HTMINBUTTON ? SC_MINIMIZE
+                         : IsZoomed(hwnd)     ? SC_RESTORE
+                                              : SC_MAXIMIZE;
+    // SC_CLOSE keeps Qt's spontaneous close event and the user's tray preference.
+    const bool posted = PostMessageW(hwnd, WM_SYSCOMMAND, command, point);
+    trace(posted ? QStringLiteral("caption-%1").arg(hit) : QStringLiteral("caption-post-failed"));
+  }
+  return true;
+}
+#endif
+
 void ScreenPanel::receive(char type, const QByteArray &data)
 {
   if (m_serving && m_ready) {
@@ -511,14 +561,21 @@ void ScreenPanel::receive(char type, const QByteArray &data)
     if (data.size() == 8 && QByteArray("MKBWR").contains(type)) {
       if (type == 'R') {
         ++m_releases;
-        m_input.release();
+        releaseRemoteInput();
       } else if (m_control && !m_crossing && m_screen) {
         ++m_inputs;
+        const auto a = qFromBigEndian<qint32>(data.constData());
+        const auto b = qFromBigEndian<qint32>(data.constData() + 4);
+#ifdef Q_OS_WIN
+        if (type == 'B' && a == Qt::LeftButton && (b == 0 || b == 1) && QApplication::platformName() == "windows") {
+          POINT cursor{};
+          const HWND target = GetCursorPos(&cursor) ? WindowFromPoint(cursor) : nullptr;
+          if (captionClick(reinterpret_cast<WId>(target), QPoint(cursor.x, cursor.y), b == 1))
+            return;
+        }
+#endif
         const auto before = m_input.stats();
-        m_input.apply(
-            type, qFromBigEndian<qint32>(data.constData()), qFromBigEndian<qint32>(data.constData() + 4),
-            m_screen->geometry()
-        );
+        m_input.apply(type, a, b, m_screen->geometry());
         if (!before.rejected && m_input.stats().rejected)
           trace("first-input-failure");
       } else {

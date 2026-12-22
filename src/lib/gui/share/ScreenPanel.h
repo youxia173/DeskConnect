@@ -28,6 +28,8 @@ private:
   friend class ScreenShareTests;
 #ifdef Q_OS_WIN
   static QImage capturePrimaryDesktop();
+  bool captionClick(WId target, QPoint position, bool down);
+  int m_captionHit = 0;
 #endif
   void start(bool share);
   void openLink();
@@ -35,6 +37,7 @@ private:
   void receive(char type, const QByteArray &data);
   void capture();
   void sendInput(char type, int a, int b);
+  void releaseRemoteInput();
   void updateAccess();
   void refresh();
   void trace(const QString &event);
