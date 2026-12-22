@@ -53,5 +53,6 @@ private:
   SystemAudio *m_audio = nullptr;
   PortalScreen *m_portal = nullptr;
   quint64 m_generation = 0;
+  bool m_audioFailed = false;
   bool m_running = false, m_busy = false, m_wayland = false;
 };

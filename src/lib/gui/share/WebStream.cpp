@@ -193,9 +193,16 @@ void WebStream::broadcast(char type, const QByteArray &payload)
   packet += payload;
   const auto chunk = QByteArray::number(packet.size(), 16) + "\r\n" + packet + "\r\n";
   for (auto *s : m_live.keys()) {
-    if ((type == 'A' && m_live.value(s).muted) || s->bytesToWrite() > (type == 'A' ? 256 * 1024 : 65536))
+    // Status transitions must survive a queued video frame. A muted viewer
+    // receives a distinct status, never the audio payload.
+    const bool muted = m_live.value(s).muted;
+    if ((type == 'A' && muted) || (type == 'F' && s->bytesToWrite() > 65536) ||
+        (type == 'A' && s->bytesToWrite() > 2 * 1024 * 1024 + 65536))
       continue;
-    if (s->write(chunk) != chunk.size())
+    auto out = chunk;
+    if (type == 'S' && muted && payload.size() == 1 && payload[0] == 1)
+      out[out.size() - 3] = 3;
+    if (s->write(out) != out.size())
       s->abort();
   }
 }

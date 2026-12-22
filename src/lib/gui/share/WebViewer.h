@@ -49,7 +49,7 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;margin:auto}
 <input id="code" type="password" placeholder="访问码" aria-label="访问码" required maxlength="64" autocomplete="off">
 <button id="go">开始观看</button><div role="alert" id="msg"></div></form></section>
 <div id="viewport" hidden><canvas id="video"></canvas></div>
-<footer id="bar" hidden><button id="sound">开启声音</button><button id="zoom">原始像素</button><button id="full">全屏</button><button id="leave">退出观看</button></footer>
+<footer id="bar" hidden><button id="sound" disabled>等待声音状态</button><button id="zoom">原始像素</button><button id="full">全屏</button><button id="leave">退出观看</button></footer>
 </main>
 <script>
 'use strict';
@@ -94,17 +94,38 @@ function play(data){
  nextTime=Math.max(audio.currentTime+.035,nextTime);src.start(nextTime);nextTime+=buf.duration;
 }
 function silent(){if(audio)audio.close();audio=null;nextTime=0;$('sound').textContent='开启声音'}
+let soundState=-1;
+function soundStatus(value){
+ if(value===soundState)return;
+ soundState=value;
+ silent();
+ $('sound').disabled=value!==1;
+ $('sound').textContent=['共享方未开声音','开启声音','共享方采集失败','共享方已静音'][value]||'等待声音状态';
+}
 function end(message){
- if(controller)controller.abort();controller=null;silent();latest=null;
+ if(controller)controller.abort();controller=null;soundStatus(-1);latest=null;
  canvas.width=1;$('viewport').hidden=true;nativeSize=false;resizeVideo();$('bar').hidden=true;$('entry').hidden=false;
  $('msg').textContent=message;$('go').disabled=false;$('state').textContent='仅观看';
 }
 $('leave').onclick=()=>end('已退出观看');
 window.addEventListener('pagehide',()=>end(''));
 $('sound').onclick=async()=>{
- if(audio){silent();return}
- try{audio=new (window.AudioContext||window.webkitAudioContext)();await audio.resume();$('sound').textContent='静音'}
- catch(e){silent();$('sound').textContent='声音不可用'}
+ if(soundState!==1)return;
+ if(audio&&audio.state==='running'){silent();return}
+ const Context=window.AudioContext||window.webkitAudioContext;
+ if(!Context){$('sound').textContent='请用系统浏览器开启声音';return}
+ let ctx;
+ try{
+  ctx=audio=audio||new Context();
+  const update=()=>{
+   if(ctx===audio)$('sound').textContent=ctx.state==='running'?'静音':'点击恢复声音';
+  };
+  ctx.onstatechange=update;update();
+  await ctx.resume();update();
+ }catch(e){
+  if(ctx&&ctx!==audio)return;
+  silent();$('sound').textContent='播放失败，点此重试';
+ }
 };
 $('full').onclick=async()=>{
  try{
@@ -134,7 +155,7 @@ async function watch(credential,invited){
     const data=buffer.subarray(5,size+5);
     if(buffer[0]===70){latest=data;render(token)}
     else if(buffer[0]===65)play(data);
-    else if(buffer[0]===83){$('sound').hidden=!data[0];if(!data[0])silent()}
+    else if(buffer[0]===83)soundStatus(data[0]);
     buffer=buffer.subarray(5+size);
    }
   }

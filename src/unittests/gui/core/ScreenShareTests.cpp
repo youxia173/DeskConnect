@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "common/Settings.h"
 #include "gui/share/WebShare.h"
+#include "gui/share/SystemAudio.h"
+#include <QtEndian>
+#include <cmath>
 #include "gui/share/ScreenPanel.h"
 #include "net/SecureUtils.h"
 #include <QApplication>
 #include <QComboBox>
+#include <QCheckBox>
 #include <QLineEdit>
 #include <QSpinBox>
 #include <QBuffer>
@@ -50,10 +54,51 @@ private Q_SLOTS:
     const auto page = s.readAll();
     QVERIFY(page.contains("200 OK"));
     QVERIFY(!page.contains("abcdef"));
+    if (qEnvironmentVariableIsSet("DC_TEST_OUTPUT")) {
+      QTcpSocket viewer;
+      viewer.connectToHost(QHostAddress::LocalHost, port->value());
+      QVERIFY(viewer.waitForConnected(2000));
+      viewer.write("POST /watch HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(port->value()) +
+                   "\r\nX-DeskConnect: view\r\nContent-Length: 6\r\n\r\nabcdef");
+      QTRY_VERIFY(viewer.bytesAvailable());
+      const auto status = QByteArray::fromHex("5300000001");
+      QVERIFY(viewer.readAll().contains(status + char(0)));
+      auto sound = dialog.findChild<QCheckBox *>();
+      QVERIFY(sound && sound->isEnabled());
+      sound->click();
+      QTRY_VERIFY(viewer.peek(1000000).contains(status + char(1)));
+      QTest::qWait(1500);
+      const auto packets = viewer.readAll();
+      QVERIFY(packets.contains(QByteArray::fromHex("410000")));
+      sound->click();
+      QTRY_VERIFY(viewer.peek(1000000).contains(status + char(0)));
+    }
     dialog.close();
     QVERIFY(network->isEnabled());
     QVERIFY(pin->text() != "abcdef");
     QVERIFY(reserve.listen(QHostAddress::LocalHost, port->value()));
+  }
+
+  // Opt-in hardware test. Only count samples, never save or forward audio.
+  void outputMonitor()
+  {
+    if (!qEnvironmentVariableIsSet("DC_TEST_OUTPUT"))
+      return;
+    SystemAudio audio;
+    QSignalSpy errors(&audio, &SystemAudio::failed);
+    int peak = 0, frames = 0;
+    connect(&audio, &SystemAudio::samples, this, [&](const QByteArray &data) {
+      audio.consumed();
+      frames += data.size() / 4;
+      for (int i = 0; i + 1 < data.size(); i += 2)
+        peak = qMax(peak, qAbs(int(qFromLittleEndian<qint16>(data.constData() + i))));
+    });
+    audio.start();
+    QTest::qWait(2800);
+    audio.stop();
+    qInfo() << "Output frames and peak" << frames << peak;
+    QVERIFY(errors.isEmpty());
+    QVERIFY(peak > 0);
   }
 
   void webResolution()
@@ -95,9 +140,12 @@ private Q_SLOTS:
     join(b, ticket);
     QCOMPARE(server.count(), 2);
     server.mute(first);
+    server.broadcast('S', QByteArray(1, 1));
     server.broadcast('A', "sound");
     server.broadcast('F', "image");
     QTRY_VERIFY(a.peek(4096).contains("image") && b.peek(4096).contains("image"));
+    QVERIFY(a.peek(4096).contains(QByteArray::fromHex("530000000103")));
+    QVERIFY(b.peek(4096).contains(QByteArray::fromHex("530000000101")));
     QVERIFY(!a.readAll().contains("sound"));
     QVERIFY(b.readAll().contains("sound"));
     server.ban(first);
@@ -141,7 +189,13 @@ private Q_SLOTS:
     connect(&timer, &QTimer::timeout, this, [&] {
       server.broadcast('S', QByteArray(1, 1));
       server.broadcast('F', frame);
-      server.broadcast('A', QByteArray(3840, 0));
+      QByteArray tone(4800 * 4, 0);
+      for (int i = 0; i < 4800; ++i) {
+        const auto value = qint16(820 * std::sin(i * 6.283185307179586 * 440 / 48000));
+        qToLittleEndian(value, tone.data() + i * 4);
+        qToLittleEndian(value, tone.data() + i * 4 + 2);
+      }
+      server.broadcast('A', tone);
     });
     timer.start(100);
     QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(dir + "/done"), 60000);

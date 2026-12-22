@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "WebShare.h"
-#include <QBuffer>
 #include "SystemAudio.h"
 #include "qr/qrcodegen.hpp"
+#include <QBuffer>
 #ifdef DC_SHARE_PORTAL
 #include "PortalScreen.h"
 #endif
@@ -23,6 +23,7 @@
 #include <QSpinBox>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
+#include <algorithm>
 
 WebShare::WebShare(QWidget *parent) : QDialog(parent)
 {
@@ -37,7 +38,9 @@ WebShare::WebShare(QWidget *parent) : QDialog(parent)
   auto *heading = new QLabel(tr("局域网网页共享"));
   heading->setStyleSheet("font-size:21px;font-weight:bold");
   layout->addWidget(heading);
-  auto *note = new QLabel(tr("浏览器仅可观看。HTTP 未加密，请仅在可信局域网使用。扫码需输入访问码，复制的链接可直接观看，请勿转发。"));
+  auto *note = new QLabel(
+      tr("浏览器仅可观看。HTTP 未加密，请仅在可信局域网使用。扫码需输入访问码，复制的链接可直接观看，请勿转发。")
+  );
   note->setWordWrap(true);
   layout->addWidget(note);
   auto *upper = new QHBoxLayout;
@@ -72,6 +75,11 @@ WebShare::WebShare(QWidget *parent) : QDialog(parent)
   form->addRow(tr("访问码"), m_pin);
   m_sound = new QCheckBox(tr("共享全部系统声音（不含麦克风）"));
   form->addRow(m_sound);
+  connect(m_sound, &QCheckBox::clicked, this, [this] {
+    m_audioFailed = false;
+    if (m_running && m_server.isListening())
+      viewers();
+  });
   m_start = new QPushButton(tr("开始网页共享"));
   m_start->setObjectName("webStart");
   m_start->setMinimumHeight(36);
@@ -219,7 +227,7 @@ void WebShare::start()
   m_refresh->setEnabled(false);
   m_pin->setReadOnly(true);
   m_port->setEnabled(false);
-  m_sound->setEnabled(false);
+  m_audioFailed = false;
   m_start->setText(tr("停止网页共享"));
   if (m_wayland) {
 #ifdef DC_SHARE_PORTAL
@@ -311,7 +319,7 @@ void WebShare::stop(const QString &message)
   m_pin->setReadOnly(false);
   m_pin->setEchoMode(QLineEdit::Normal);
   newPin();
-  m_sound->setEnabled(true);
+  m_audioFailed = false;
   m_start->setText(tr("开始网页共享"));
   m_url->setText(tr("尚未共享"));
   m_copy->setEnabled(false);
@@ -323,7 +331,9 @@ void WebShare::status()
 {
   const auto text =
       tr("网页共享中 · %1 / 8 人 · %2").arg(m_server.count()).arg(m_sound->isChecked() ? tr("系统声音") : tr("仅画面"));
-  m_state->setText(text);
+  m_state->setText(
+      m_audioFailed ? tr("系统声音采集失败，画面仍在共享。检查默认播放设备后重新勾选声音即可重试。") : text
+  );
   if (m_banner) {
     m_banner->findChild<QLabel *>("viewerCount")->setText(text);
     m_banner->adjustSize();
@@ -349,20 +359,30 @@ void WebShare::viewers()
   if (m_server.count())
     m_pin->setEchoMode(QLineEdit::Password);
   status();
-  if (!m_server.count()) {
+  if (m_server.count())
+    m_server.broadcast('S', QByteArray(1, m_audioFailed ? 2 : char(m_sound->isChecked())));
+  if (!m_server.count() || !m_sound->isChecked()) {
     if (m_audio) {
       delete m_audio;
       m_audio = nullptr;
     }
     return;
   }
-  m_server.broadcast('S', QByteArray(1, char(m_sound->isChecked())));
-  if (m_sound->isChecked() && !m_audio) {
+  if (!m_audio) {
+    qInfo() << "Web share: starting default output monitor";
     m_audio = new SystemAudio;
     connect(
         m_audio, &SystemAudio::samples, this,
-        [this](const QByteArray &pcm) {
+        [this, received = false, audible = false](const QByteArray &pcm) mutable {
           if (sender() == m_audio && m_audio) {
+            if (!received) {
+              received = true;
+              qInfo() << "Web share: received first system audio packet";
+            }
+            if (!audible && std::any_of(pcm.cbegin(), pcm.cend(), [](char c) { return c != 0; })) {
+              audible = true;
+              qInfo() << "Web share: detected non-silent system audio";
+            }
             m_audio->consumed();
             m_server.broadcast('A', pcm);
           }
@@ -374,10 +394,10 @@ void WebShare::viewers()
         [this] {
           if (!m_audio || sender() != m_audio)
             return;
+          qWarning() << "Web share: system audio capture failed";
+          m_audioFailed = true;
           m_sound->setChecked(false);
-          m_server.broadcast('S', QByteArray(1, 0));
-          status();
-          m_state->setText(tr("无法采集系统声音，已继续共享画面。请检查默认播放设备。"));
+          viewers();
         },
         Qt::QueuedConnection
     );
