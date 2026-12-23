@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "GameMousePolicy.h"
+#include <QByteArray>
 #include <QtGlobal>
 #ifdef Q_OS_WIN
 #include <windows.h>
