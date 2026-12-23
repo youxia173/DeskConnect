@@ -130,7 +130,7 @@ void ScreenView::setGameMouse(bool enabled)
     m_moves = m_dx = m_dy = 0;
     m_recenter.invalidate();
     m_savedCursor = QCursor::pos();
-    m_lastMouse = mapFromGlobal(m_savedCursor);
+    m_haveMouseOrigin = false;
     if (QGuiApplication::platformName() != "offscreen") {
       grabMouse(Qt::BlankCursor);
       setCursor(Qt::BlankCursor);
@@ -340,7 +340,10 @@ bool ScreenView::event(QEvent *event)
           m_lastMouse = pos;
           return true;
         }
-        const auto delta = pos - m_lastMouse;
+        // The first position after capture can be a stale desktop/warp event.
+        // Native raw input already supplies deltas and bypasses this fallback.
+        const auto delta = m_haveMouseOrigin ? pos - m_lastMouse : QPoint();
+        m_haveMouseOrigin = true;
         m_lastMouse = pos;
 #ifdef Q_OS_WIN
         if (!m_rawMouse)

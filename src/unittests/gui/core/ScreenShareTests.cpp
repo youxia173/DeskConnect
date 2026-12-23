@@ -414,7 +414,9 @@ private Q_SLOTS:
     toggle();
     for (const auto &event : spy)
       QVERIFY(event.at(1).toInt() != int(Qt::Key_F9));
+    spy.clear();
     move(center);
+    QCOMPARE(spy.size(), 0);
     for (auto button : {Qt::RightButton, Qt::MiddleButton}) {
       spy.clear();
       QTest::mousePress(&view, button, {}, center);

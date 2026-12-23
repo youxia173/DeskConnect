@@ -45,6 +45,7 @@ private:
   bool m_gameMouse = false;
   int m_consumedKey = 0;
   QElapsedTimer m_recenter;
+  bool m_haveMouseOrigin = false;
   QPoint m_lastMouse;
   QPoint m_savedCursor;
   quint64 m_moves = 0;
