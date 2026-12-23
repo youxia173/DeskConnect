@@ -128,7 +128,7 @@ ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
     m_web->activateWindow();
   });
   auto *hint =
-      new QLabel(tr("双方选择彼此。共享端先点「共享本机主屏」，查看端在 60 秒内点「查看对方」。仅限当前加密连接。"));
+      new QLabel(tr("副机点击「共享本机主屏」后，主机会自动选中它。请在 60 秒内点击「查看对方」。旧版可手动选择。"));
   hint->setWordWrap(true);
   layout->addWidget(hint);
   auto *row = new QHBoxLayout;
@@ -209,6 +209,10 @@ ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
   m_status->setWordWrap(true);
   layout->addWidget(m_status);
   layout->addStretch();
+  m_announceTimer.setInterval(2500);
+  connect(&m_announceTimer, &QTimer::timeout, this, [this] { Q_EMIT announceScreen(true); });
+  m_offerExpiry.setInterval(1000);
+  connect(&m_offerExpiry, &QTimer::timeout, this, &ScreenPanel::expireOffers);
   connect(m_share, &QPushButton::clicked, this, [this] { start(true); });
   connect(m_watch, &QPushButton::clicked, this, [this] { start(false); });
   connect(m_stop, &QPushButton::clicked, this, [this] { finish(tr("已停止")); });
@@ -237,6 +241,7 @@ ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
       finish(tr("屏幕会话状态无效"));
       return;
     }
+    withdrawOffer();
     m_ready = true;
     m_video = m_link.supportsVideo();
     qInfo("Screen sharing: viewer authenticated, control permission=%d", int(m_control));
@@ -279,6 +284,68 @@ void ScreenPanel::reset()
   routes("{}");
 }
 
+void ScreenPanel::withdrawOffer()
+{
+  if (!m_announceTimer.isActive())
+    return;
+  m_announceTimer.stop();
+  Q_EMIT announceScreen(false);
+}
+
+void ScreenPanel::screenOffer(const QByteArray &json)
+{
+  auto route = QJsonDocument::fromJson(json).object();
+  const auto name = route.take("name").toString();
+  const auto active = route.take("active");
+  if (name.isEmpty() || !active.isBool() || route["pin"].toString().size() != 64 ||
+      route != m_routes.value(name).toObject())
+    return;
+  const bool known = m_offers.contains(name);
+  if (active.toBool()) {
+    m_offers.insert(name, QDeadlineTimer(8000));
+    if (!m_offerExpiry.isActive())
+      m_offerExpiry.start();
+  } else {
+    m_offers.remove(name);
+  }
+  // A heartbeat must not undo a manual choice.
+  if (known != active.toBool())
+    refreshOffers();
+}
+
+void ScreenPanel::expireOffers()
+{
+  if (m_offers.removeIf([](auto it) { return it.value().hasExpired(); }))
+    refreshOffers();
+}
+
+void ScreenPanel::refreshOffers()
+{
+  if (m_offers.isEmpty())
+    m_offerExpiry.stop();
+  if (m_serving || m_link.active()) {
+    refresh();
+    return;
+  }
+  int first = -1;
+  const QSignalBlocker block(m_devices);
+  for (int i = 0; i < m_devices->count(); ++i) {
+    const auto id = m_devices->itemData(i).toString();
+    if (id.isEmpty())
+      continue;
+    const bool offered = m_offers.contains(id);
+    if (offered && first < 0)
+      first = i;
+    const auto label = id + "  ·  " + m_routes.value(id).toObject()["ip"].toString();
+    m_devices->setItemText(i, offered ? tr("共享中 · %1").arg(label) : label);
+  }
+  if (first >= 0 && !m_offers.contains(m_devices->currentData().toString())) {
+    m_allow->setChecked(false);
+    m_devices->setCurrentIndex(first);
+  }
+  refresh();
+}
+
 void ScreenPanel::routes(const QByteArray &json)
 {
   const auto devices = QJsonDocument::fromJson(json).object();
@@ -295,9 +362,10 @@ void ScreenPanel::routes(const QByteArray &json)
     finish(tr("设备已断开或身份已改变"));
   if (m_routes == devices)
     return;
+  m_offers.removeIf([&](auto it) { return devices.value(it.key()) != m_routes.value(it.key()); });
   m_routes = devices;
   const auto previous = m_devices->currentData();
-  const bool all = m_group && groupSelected();
+  const bool all = groupSelected();
   const QSignalBlocker block(m_devices);
   m_allow->setChecked(false);
   m_devices->clear();
@@ -315,11 +383,11 @@ void ScreenPanel::routes(const QByteArray &json)
     sameInterface &= i.value().toObject()["local"] == devices.begin().value().toObject()["local"];
   if (sameInterface && m_devices->count() >= 2 && m_devices->count() <= 8)
     m_devices->addItem(tr("全部已连接设备 · %1 台 · 仅观看").arg(m_devices->count()));
-  const auto old = m_devices->findData(previous);
+  const auto old = previous.isValid() ? m_devices->findData(previous) : -1;
   if (m_devices->count())
     m_devices->setCurrentIndex(all && !m_devices->itemData(m_devices->count() - 1).isValid()
                                   ? m_devices->count() - 1 : qMax(0, old));
-  refresh();
+  refreshOffers();
 }
 
 bool ScreenPanel::groupSelected() const
@@ -343,6 +411,11 @@ void ScreenPanel::refresh()
   m_stop->setText(m_serving ? tr("停止共享") : tr("结束查看"));
   if (!m_devices->count())
     m_status->setText(tr("需要双方使用局域网或网线直连，开启 TLS 和证书验证。蓝牙模式不可用。"));
+  else if (idle && m_offers.contains(m_devices->currentData().toString()))
+    m_status->setText(m_offers.size() == 1
+                          ? tr("%1 正在共享，点击「查看对方」即可观看。").arg(m_devices->currentData().toString())
+                          : tr("%1 台副机正在共享。点击「查看对方」观看当前设备，也可切换到其他标有「共享中」的设备。")
+                                .arg(m_offers.size()));
   else if (idle)
     m_status->setText(tr("对方授权后自动进入控制模式。按 F11 切换全屏，使用所选组合键释放控制。"));
 }
@@ -426,6 +499,12 @@ void ScreenPanel::openLink()
     m_status->setText(tr("正在连接对方屏幕…"));
     return;
   }
+  // Only a client has the empty route key. Wait for desktop authorization
+  // and a successful listen before announcing this invitation.
+  if (!m_group && m_target.isEmpty() && m_link.isListening()) {
+    m_announceTimer.start();
+    Q_EMIT announceScreen(true);
+  }
   m_banner = new QDialog(nullptr, Qt::WindowStaysOnTopHint | Qt::Tool);
   m_banner->setWindowTitle("DeskConnect");
   auto *row = new QHBoxLayout(m_banner);
@@ -482,6 +561,7 @@ void ScreenPanel::trace(const QString &event)
 
 void ScreenPanel::finish(const QString &reason)
 {
+  withdrawOffer();
   if (m_serving || m_ready || m_link.active())
     qInfo() << "Screen sharing ended:" << reason;
   m_captureTimer.stop();
@@ -524,8 +604,9 @@ void ScreenPanel::finish(const QString &reason)
   m_view.clear();
   m_indicator.clear();
   m_banner.clear();
-  refresh();
-  m_status->setText(reason);
+  refreshOffers();
+  if (m_offers.isEmpty() || !reason.isEmpty())
+    m_status->setText(reason);
 }
 
 void ScreenPanel::crossing(bool active)

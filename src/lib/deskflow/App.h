@@ -81,6 +81,11 @@ public:
 
   void run(QThread &coreThread);
   void quit() const;
+  struct ScreenOfferInfo : EventData
+  {
+    bool active = false;
+  };
+  void queueScreenOffer(bool active);
   void queuePeerFilePort(int port);
   void queueSendFiles(const QString &peer, const QStringList &paths);
   void queueCancelFileTransfer();

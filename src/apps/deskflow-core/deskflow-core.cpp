@@ -142,6 +142,10 @@ int main(int argc, char **argv)
       ipcServer, &deskflow::core::ipc::CoreIpcServer::peerFilePort, coreApp, &App::queuePeerFilePort,
       Qt::DirectConnection
   );
+  QObject::connect(
+      ipcServer, &deskflow::core::ipc::CoreIpcServer::screenOffer, coreApp, &App::queueScreenOffer,
+      Qt::DirectConnection
+  );
   ipcServer->listen();
 
   QThread coreThread;

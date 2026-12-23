@@ -215,6 +215,7 @@ public:
   void onFileChunk(BaseClientProxy *sender, uint8_t mark, const std::string &data);
   //! Handle CFTR (paste requested remote file contents)
   void onClipboardFileRequest(BaseClientProxy *sender);
+  void onScreenOffer(BaseClientProxy *sender, bool active);
   void onGameCapture(BaseClientProxy *sender, uint32_t sequence, bool captured);
   void registerPeerFiles(BaseClientProxy *sender, unsigned port);
   void onAndroidRecovery(BaseClientProxy *sender, const std::string &id, bool enabled);

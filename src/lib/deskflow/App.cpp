@@ -176,6 +176,13 @@ void App::quit() const
   getEvents()->addEvent(Event(EventTypes::Quit));
 }
 
+void App::queueScreenOffer(bool active)
+{
+  auto *info = new ScreenOfferInfo();
+  info->active = active;
+  getEvents()->addEvent(Event(EventTypes::AppScreenOffer, getEvents()->getSystemTarget(), info));
+}
+
 void App::queuePeerFilePort(int port)
 {
   auto *info = new PeerFilePortInfo();

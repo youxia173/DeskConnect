@@ -34,6 +34,7 @@ const char *const kMsgDKeyUp1_0 = "DKUP%2i%2i";
 const char *const kMsgDMouseDown = "DMDN%1i";
 const char *const kMsgDMouseUp = "DMUP%1i";
 const char *const kMsgDMouseMove = "DMMV%2i%2i";
+const char *const kMsgDScreenOffer = "DSOF%1i";
 const char *const kMsgDGameCapture = "DGMC%4i%1i";
 const char *const kMsgDMouseRelMove = "DMRM%2i%2i";
 const char *const kMsgDMouseWheel = "DMWM%2i%2i";

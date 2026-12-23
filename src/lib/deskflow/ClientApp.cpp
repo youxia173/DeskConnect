@@ -325,6 +325,10 @@ int ClientApp::mainLoop()
   // start client, etc
   startNode();
 
+  getEvents()->addHandler(EventTypes::AppScreenOffer, getEvents()->getSystemTarget(), [this](const auto &event) {
+    if (m_client)
+      m_client->announceScreen(static_cast<const ScreenOfferInfo *>(event.getDataObject())->active);
+  });
   getEvents()->addHandler(EventTypes::AppPeerFilePort, getEvents()->getSystemTarget(), [this](const auto &event) {
     if (m_client)
       m_client->registerPeerFiles(static_cast<const PeerFilePortInfo *>(event.getDataObject())->port);
@@ -350,6 +354,7 @@ int ClientApp::mainLoop()
 
   // close down
   LOG_DEBUG("stopping client");
+  getEvents()->removeHandler(EventTypes::AppScreenOffer, getEvents()->getSystemTarget());
   getEvents()->removeHandler(EventTypes::AppPeerFilePort, getEvents()->getSystemTarget());
   getEvents()->removeHandler(EventTypes::AppSendFiles, getEvents()->getSystemTarget());
   getEvents()->removeHandler(EventTypes::AppCancelFileTransfer, getEvents()->getSystemTarget());

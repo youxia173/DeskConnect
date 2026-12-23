@@ -900,6 +900,7 @@ void ServerProxy::resetOptions()
 
   // forward
   m_gameReports = false;
+  m_screenOffers = false;
   updateGameProbe();
   m_client->resetOptions();
 
@@ -910,6 +911,12 @@ void ServerProxy::resetOptions()
   for (KeyModifierID id = 0; id < kKeyModifierIDLast; ++id) {
     m_modifierTranslationTable[id] = id;
   }
+}
+
+void ServerProxy::announceScreen(bool active)
+{
+  if (m_screenOffers)
+    ProtocolUtil::writef(m_stream, kMsgDScreenOffer, static_cast<uint8_t>(active));
 }
 
 void ServerProxy::registerPeerFiles(int port)
@@ -944,8 +951,11 @@ void ServerProxy::setOptions()
   // forward
   m_client->setOptions(options);
   m_peerBindAddress.clear();
+  m_screenOffers = false;
   m_gameReports = false;
   for (size_t i = 0; i + 1 < options.size(); i += 2) {
+    if (options[i] == kOptionScreenOffer && options[i + 1] == 1)
+      m_screenOffers = !SecureSocket::peerRoute(m_stream, true).isEmpty();
     if (options[i] == kOptionGameCapture && options[i + 1] == 1)
       m_gameReports = true;
     if (options[i] == kOptionPeerFiles && options[i + 1] == 1 && deskflow::isFileTransferEnabled())

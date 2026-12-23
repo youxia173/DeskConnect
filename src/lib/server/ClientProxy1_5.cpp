@@ -40,6 +40,13 @@ void ClientProxy1_5::fileChunkSending(uint8_t mark, char *data, size_t dataSize)
 
 bool ClientProxy1_5::parseMessage(const uint8_t *code)
 {
+  if (memcmp(code, kMsgDScreenOffer, 4) == 0) {
+    uint8_t active = 0;
+    if (getStream()->getSize() != 1 || !ProtocolUtil::readf(getStream(), kMsgDScreenOffer + 4, &active) || active > 1)
+      return false;
+    m_server->onScreenOffer(this, active != 0);
+    return true;
+  }
   if (memcmp(code, kMsgDGameCapture, 4) == 0) {
     uint32_t sequence = 0;
     uint8_t capture = 0;

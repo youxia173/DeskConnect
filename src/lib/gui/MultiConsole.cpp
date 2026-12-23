@@ -205,6 +205,8 @@ void MainWindow::setupConsole()
   connect(sharing, &ScreenPanel::gameShortcutChanged, &m_coreProcess, &CoreProcess::refreshGameMouseKey);
   connect(&m_coreProcess, &CoreProcess::gameMouseChanged, sharing, &ScreenPanel::crossGameChanged);
   connect(&m_coreProcess, &CoreProcess::screenRoutes, sharing, &ScreenPanel::routes);
+  connect(&m_coreProcess, &CoreProcess::screenOffer, sharing, &ScreenPanel::screenOffer);
+  connect(sharing, &ScreenPanel::announceScreen, &m_coreProcess, &CoreProcess::announceScreen);
   connect(&m_coreProcess, &CoreProcess::connectionStateChanged, sharing, [sharing](ConnectionState state) {
     if (state != ConnectionState::Connected)
       sharing->reset();

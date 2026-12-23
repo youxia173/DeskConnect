@@ -377,6 +377,25 @@ void Server::sendConnectedClientsIpc() const
       QJsonDocument(routes).toJson(QJsonDocument::Compact).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals)));
 }
 
+void Server::onScreenOffer(BaseClientProxy *sender, bool active)
+{
+  if (!m_clientSet.contains(sender) || sender == m_primaryClient)
+    return;
+  const auto name = getName(sender);
+  const auto it = m_clients.find(name);
+  if (it == m_clients.end() || it->second != sender)
+    return;
+  // A peer can only announce its own authenticated route. Never take an
+  // address, name, port or permission from the announcement itself.
+  auto route = SecureSocket::peerRoute(sender->getStream(), true);
+  if (route.isEmpty())
+    return;
+  route["name"] = QString::fromStdString(name);
+  route["active"] = active;
+  ipcSendToClient("screenOffer", QString::fromLatin1(
+      QJsonDocument(route).toJson(QJsonDocument::Compact).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals)));
+}
+
 void Server::registerPeerFiles(BaseClientProxy *sender, unsigned port)
 {
   if (!m_clientSet.contains(sender))
@@ -1242,6 +1261,10 @@ void Server::sendOptions(BaseClientProxy *client) const
   optionsList.push_back(kOptionAndroidRecovery);
   optionsList.push_back(1);
   if (dynamic_cast<ClientProxy1_5 *>(client)) {
+    if (!SecureSocket::peerRoute(client->getStream(), true).isEmpty()) {
+      optionsList.push_back(kOptionScreenOffer);
+      optionsList.push_back(1);
+    }
     optionsList.push_back(kOptionGameCapture);
     optionsList.push_back(1);
   }

@@ -767,6 +767,12 @@ void CoreProcess::refreshGameMouseKey()
   }
 }
 
+void CoreProcess::announceScreen(bool active)
+{
+  if (m_coreIpcClient && m_coreIpcClient->isConnected())
+    m_coreIpcClient->announceScreen(active);
+}
+
 void CoreProcess::peerPort(int port)
 {
   if (m_coreIpcClient && m_coreIpcClient->isConnected())
@@ -786,6 +792,8 @@ void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString
     setConnectionState(state);
   } else if (command == "peerBind") {
     Q_EMIT peerBind(args);
+  } else if (command == "screenOffer") {
+    Q_EMIT screenOffer(QByteArray::fromBase64(args.toLatin1(), QByteArray::Base64UrlEncoding));
   } else if (command == "screenRoutes") {
     Q_EMIT screenRoutes(QByteArray::fromBase64(args.toLatin1(), QByteArray::Base64UrlEncoding));
   } else if (command == "peerRoster") {

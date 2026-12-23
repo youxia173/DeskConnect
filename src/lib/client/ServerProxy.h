@@ -39,6 +39,7 @@ to the server and messages from the server to calls on the client.
 class ServerProxy
 {
 public:
+  void announceScreen(bool active);
   void registerPeerFiles(int port);
   /*!
   Process messages from the server on \p stream and forward to
@@ -128,6 +129,8 @@ private:
   gameMouse::CaptureProbe m_gameProbe;
   EventQueueTimer *m_gameTimer = nullptr;
   bool m_entered = false, m_gameReports = false;
+  friend class ServerProxyTests;
+  bool m_screenOffers = false;
   QString m_peerBindAddress;
   Client *m_client = nullptr;
   deskflow::IStream *m_stream = nullptr;

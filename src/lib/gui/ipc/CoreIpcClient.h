@@ -19,6 +19,7 @@ class CoreIpcClient : public IpcClient
 public:
   void gameMouseMode(int mode) { sendMessage(QStringLiteral("gameMouseMode=%1").arg(mode)); }
   void gameMouseKey(const QString &key) { sendMessage("gameMouseKey=" + key); }
+  void announceScreen(bool active) { sendMessage(active ? QStringLiteral("screenOffer=1") : QStringLiteral("screenOffer=0")); }
   void peerPort(int port)
   {
     sendMessage(QStringLiteral("peerPort=%1").arg(port));

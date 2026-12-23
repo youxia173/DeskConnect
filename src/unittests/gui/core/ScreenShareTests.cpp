@@ -785,6 +785,59 @@ private Q_SLOTS:
   }
 #endif
 
+  void screenOffers()
+  {
+    ScreenPanel host(nullptr);
+    auto device = [](const QString &ip, QChar c) {
+      return QJsonObject{{"ip", ip}, {"local", "192.168.2.79"}, {"pin", QString(64, c)}};
+    };
+    const QString desktop = "DESKTOP-R81M6PI", gpd = "GPDPocket4youxia173";
+    auto a = device("192.168.2.230", 'a'), b = device("192.168.2.176", 'b');
+    const auto routes = [&](const QJsonObject &devices) { host.routes(QJsonDocument(devices).toJson()); };
+    const auto offer = [&](const QString &name, QJsonObject route, bool active) {
+      route["name"] = name;
+      route["active"] = active;
+      host.screenOffer(QJsonDocument(route).toJson());
+    };
+    routes({{desktop, a}, {gpd, b}});
+    QCOMPARE(host.m_devices->currentData().toString(), desktop);
+    host.m_allow->setChecked(true);
+    offer(gpd, a, true); // wrong identity
+    offer("unknown", b, true);
+    QCOMPARE(host.m_offers.size(), 0);
+    offer(gpd, b, true);
+    QCOMPARE(host.m_devices->currentData().toString(), gpd);
+    QVERIFY(host.m_devices->currentText().contains("共享中"));
+    QVERIFY(host.m_watch->isEnabled() && !host.m_allow->isChecked());
+    QVERIFY(!host.m_link.active() && !host.m_view);
+    host.m_devices->setCurrentIndex(0);
+    offer(gpd, b, true);
+    QCOMPARE(host.m_devices->currentData().toString(), desktop);
+    offer(desktop, a, true);
+    QCOMPARE(host.m_offers.size(), 2);
+    QVERIFY(host.m_devices->itemText(0).contains("共享中"));
+    QVERIFY(host.m_devices->itemText(1).contains("共享中"));
+    offer(desktop, a, false);
+    QCOMPARE(host.m_devices->currentData().toString(), gpd);
+    host.m_offers[gpd] = QDeadlineTimer(0);
+    host.expireOffers();
+    QVERIFY(!host.m_devices->currentText().contains("共享中"));
+    QVERIFY(!host.m_offerExpiry.isActive());
+    host.m_devices->setCurrentIndex(0);
+    host.m_serving = true;
+    offer(gpd, b, true);
+    QCOMPARE(host.m_devices->currentData().toString(), desktop);
+    host.finish({});
+    QCOMPARE(host.m_devices->currentData().toString(), gpd);
+    routes({{desktop, a}, {gpd, device("192.168.2.176", 'c')}});
+    offer(gpd, b, true);
+    QVERIFY(host.m_offers.isEmpty());
+    offer(desktop, a, true);
+    routes({{gpd, b}});
+    QVERIFY(host.m_offers.isEmpty());
+    QVERIFY(!host.m_devices->currentText().contains("共享中"));
+  }
+
   void latencyIndicator()
   {
     ScreenView view;
@@ -851,7 +904,13 @@ private Q_SLOTS:
       deskflow::generatePemSelfSignedCert(pem);
       const auto pin = QSslCertificate::fromPath(pem).first().digest(QCryptographicHash::Sha256).toHex();
       QJsonObject route{{"local", ip.toString()}, {"ip", ip.toString()}, {"pin", QString::fromLatin1(pin)}};
-      peer.routes(QJsonDocument(QJsonObject{{"test", route}}).toJson());
+      if (&peer == &sender)
+        peer.routes(QJsonDocument(QJsonObject{{QString(), route}}).toJson());
+      else {
+        auto other = route;
+        other["pin"] = QString(64, 'a');
+        peer.routes(QJsonDocument(QJsonObject{{"a", other}, {"test", route}}).toJson());
+      }
       Settings::setValue(Settings::Security::Certificate, pem);
     };
     bind(sender, temp.filePath("watch.pem"));
@@ -863,12 +922,30 @@ private Q_SLOTS:
     sender.show();
     receiver.show();
     sender.findChild<QCheckBox *>()->setChecked(control);
+    QSignalSpy announced(&sender, &ScreenPanel::announceScreen);
+    connect(&sender, &ScreenPanel::announceScreen, &receiver, [&](bool active) {
+      auto route = receiver.m_routes.value("test").toObject();
+      route["name"] = "test";
+      route["active"] = active;
+      receiver.screenOffer(QJsonDocument(route).toJson());
+    });
+    QCOMPARE(receiver.m_devices->currentData().toString(), QString("a"));
+    sender.start(true);
+    QVERIFY(sender.m_link.isListening());
+    QCOMPARE(receiver.m_devices->currentData().toString(), QString("test"));
+    QVERIFY(!receiver.m_link.active());
+    sender.finish("cancel");
+    QVERIFY(receiver.m_offers.isEmpty());
+    QCOMPARE(announced.count(), 2);
+    receiver.m_devices->setCurrentIndex(0);
+    sender.findChild<QCheckBox *>()->setChecked(control);
     if (legacyHost)
       qputenv("DC_SHARE_JPEG", "1");
     sender.findChild<QPushButton *>("shareScreen")->click();
     if (legacyHost)
       qunsetenv("DC_SHARE_JPEG");
     Settings::setValue(Settings::Security::Certificate, temp.filePath("watch.pem"));
+    QCOMPARE(receiver.m_devices->currentData().toString(), QString("test"));
     receiver.findChild<QPushButton *>("watchScreen")->click();
     auto viewer = []() -> ScreenView * {
       for (auto *w : QApplication::topLevelWidgets())
@@ -877,6 +954,9 @@ private Q_SLOTS:
       return nullptr;
     };
     QTRY_VERIFY_WITH_TIMEOUT(viewer() && viewer()->hasFrame(), 6000);
+    QVERIFY(!sender.m_announceTimer.isActive());
+    QVERIFY(receiver.m_offers.isEmpty());
+    QVERIFY(!announced.last().at(0).toBool());
     auto *delay = viewer()->findChild<QLabel *>("screenLatency");
     QVERIFY(delay && delay->isVisible());
     QTRY_VERIFY_WITH_TIMEOUT(delay->text().endsWith(" ms"), 2500);

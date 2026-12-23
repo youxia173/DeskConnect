@@ -42,6 +42,7 @@ This class implements the top-level client algorithms for deskflow.
 class Client : public IClient
 {
 public:
+  void announceScreen(bool active);
   void registerPeerFiles(int port);
   class DisconnectRequest : public EventData
   {

@@ -252,6 +252,12 @@ bool Client::leave()
   return true;
 }
 
+void Client::announceScreen(bool active)
+{
+  if (isConnected())
+    m_server->announceScreen(active);
+}
+
 void Client::registerPeerFiles(int port)
 {
   if (m_server)

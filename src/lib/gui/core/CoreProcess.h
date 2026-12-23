@@ -36,6 +36,7 @@ class CoreProcess : public QObject
 
 public:
   void refreshGameMouseKey();
+  void announceScreen(bool active);
   void peerPort(int port);
   enum class Error
   {
@@ -99,6 +100,7 @@ Q_SIGNALS:
   void secureSocket(bool enabled);
   void daemonIpcClientConnectionFailed();
   void peerBind(const QString &address);
+  void screenOffer(const QByteArray &offer);
   void screenRoutes(const QByteArray &routes);
   void peerRoster(const QByteArray &roster);
   void gameMouseChanged(bool active);

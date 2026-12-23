@@ -52,6 +52,11 @@ void CoreIpcServer::processCommand(QLocalSocket *clientSocket, const QString &co
     gameMouse::shortcut = gameMouse::parse(parts.value(1));
     return;
   }
+  if (command == "screenOffer") {
+    if (parts.size() == 2 && (parts[1] == "1" || parts[1] == "0"))
+      Q_EMIT screenOffer(parts[1] == "1");
+    return;
+  }
   if (command == "peerPort") {
     bool ok = false;
     int port = parts.value(1).toInt(&ok);

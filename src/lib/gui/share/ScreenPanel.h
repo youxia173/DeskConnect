@@ -23,12 +23,14 @@ public:
   explicit ScreenPanel(QWidget *parent);
   ~ScreenPanel() override;
   void routes(const QByteArray &json);
+  void screenOffer(const QByteArray &json);
   void crossing(bool active);
   void reset();
   void crossGameChanged(bool enabled);
   static QImage decode(QByteArray data);
 
 Q_SIGNALS:
+  void announceScreen(bool active);
   void gameShortcutChanged();
 
 private:
@@ -78,6 +80,11 @@ private:
   void releaseRemoteInput();
   void updateAccess();
   void refresh();
+  void withdrawOffer();
+  void refreshOffers();
+  void expireOffers();
+  QHash<QString, QDeadlineTimer> m_offers;
+  QTimer m_announceTimer, m_offerExpiry;
   void trace(const QString &event);
   QTimer m_diagnostics;
   QElapsedTimer m_phase;

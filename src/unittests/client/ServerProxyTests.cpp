@@ -79,8 +79,10 @@ public:
     return static_cast<uint32_t>(bytesToRead);
   }
 
-  void write(const void *, uint32_t) override
+  std::string written;
+  void write(const void *buffer, uint32_t length) override
   {
+    written.append(static_cast<const char *>(buffer), length);
   }
 
   void flush() override
@@ -326,6 +328,21 @@ void ServerProxyTests::parseHandshakeMessage_protocolError_queuesRefusalRequest(
   QVERIFY(request->kind() == Client::DisconnectRequest::Kind::Refuse);
   QVERIFY(request->refusalReason() == deskflow::core::ConnectionRefusal::ProtocolError);
   QCOMPARE(QString::fromUtf8(request->message()), QStringLiteral("server reported a protocol error"));
+}
+
+void ServerProxyTests::announceScreen_requiresNegotiation()
+{
+  RecordingEventQueue events;
+  FakeStream stream;
+  ServerProxy proxy(undereferenceableClient(), &stream, &events);
+  stream.written.clear();
+  proxy.announceScreen(true);
+  proxy.announceScreen(false);
+  QVERIFY(stream.written.empty());
+  proxy.m_screenOffers = true;
+  proxy.announceScreen(true);
+  proxy.announceScreen(false);
+  QCOMPARE(stream.written, std::string("DSOF\1DSOF\0", 10));
 }
 
 QTEST_MAIN(ServerProxyTests)
