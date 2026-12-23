@@ -33,7 +33,15 @@ private Q_SLOTS:
   {
     if (qApp->platformName() != "offscreen")
       return;
-    WebShare dialog(nullptr);
+    ScreenPanel panel(nullptr);
+    panel.show();
+    auto *open = panel.findChild<QPushButton *>("openWebShare");
+    auto *endWeb = panel.findChild<QPushButton *>("endWebShare");
+    auto *row = panel.findChild<QWidget *>("webStatusRow");
+    QVERIFY(open && endWeb && row && !row->isVisible());
+    open->click();
+    QVERIFY(panel.m_web);
+    auto &dialog = *panel.m_web;
     auto network = dialog.findChild<QComboBox *>("webNetwork");
     auto pin = dialog.findChild<QLineEdit *>("webPin");
     auto start = dialog.findChild<QPushButton *>("webStart");
@@ -106,6 +114,11 @@ private Q_SLOTS:
     QVERIFY(banner);
     banner->close();
     QVERIFY(!banner->isVisible());
+    QVERIFY(row->isVisible() && endWeb->isVisible());
+    open->click();
+    QCOMPARE(panel.m_web, &dialog);
+    QCOMPARE(pin->text(), QString("abcdef"));
+    dialog.close();
     dialog.showBanner();
     QVERIFY(banner->isVisible());
     banner->findChild<QPushButton *>("manageWebShare")->click();
@@ -117,6 +130,13 @@ private Q_SLOTS:
     QTRY_COMPARE(live.state(), QAbstractSocket::UnconnectedState);
     QVERIFY(network->isEnabled());
     QVERIFY(pin->text() != "abcdef");
+    QVERIFY(!row->isVisible());
+    open->click();
+    start->click();
+    dialog.close();
+    QVERIFY(row->isVisible());
+    endWeb->click();
+    QVERIFY(!row->isVisible() && network->isEnabled());
     QVERIFY(reserve.listen(QHostAddress::LocalHost, port->value()));
   }
 
