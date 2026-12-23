@@ -154,6 +154,24 @@ while (( idx < ${#queue[@]} )); do
   done < <(ldd "$lib" 2>/dev/null || true)
 done
 
+# The system-path filter above skips distro FFmpeg. Copy the exact SONAMEs
+# requested by the GUI, plus their codec dependencies (including libx264).
+# ldd already reports transitive dependencies. Keep the host's base libraries.
+while read -r name arrow path _; do
+  case "$name" in
+    libavcodec.so.*|libavutil.so.*|libswscale.so.*|libswresample.so.*) ;;
+    *) continue ;;
+  esac
+  [[ "$arrow" == "=>" && -f "$path" ]] || { echo "Missing $name" >&2; exit 1; }
+  cp -L "$path" "$OUT_DIR/lib/$name"
+  while read -r dep arrow source _; do
+    [[ "$arrow" == "=>" && "$dep" != */* ]] || continue
+    [[ -f "$source" ]] || { echo "Missing $dep for $name" >&2; exit 1; }
+    is_system_lib "$source" && continue
+    [[ -e "$OUT_DIR/lib/$dep" ]] || cp -L "$source" "$OUT_DIR/lib/$dep"
+  done < <(ldd "$path")
+done < <(ldd "$OUT_DIR/bin/deskflow")
+
 # Ensure key Qt libs exist (copy full needed set from QTDIR)
 for need in \
   libQt6Core.so.6 libQt6Gui.so.6 libQt6Widgets.so.6 libQt6Network.so.6 libQt6DBus.so.6 libQt6Bluetooth.so.6 \

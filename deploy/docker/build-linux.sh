@@ -17,6 +17,14 @@ bash deploy/linux/make-portable.sh
 # a release that silently omits its Qt runtime dependency.
 test -f "$PWD/dist/DeskConnect/lib/libQt6Bluetooth.so.6"
 test -x "$PWD/dist/DeskConnect/bin/deskconnect-rtc"
-compgen -G "$PWD/dist/DeskConnect/lib/libavcodec.so.*" >/dev/null
+payload="$PWD/dist/DeskConnect"
+linked="$(LD_LIBRARY_PATH="$payload/lib" ldd "$payload/bin/deskflow")"
+for lib in libavcodec libavutil libswscale; do
+  if [[ "$linked" != *"=> $payload/lib/$lib.so."* ]]; then
+    echo "Packaged GUI did not load bundled $lib" >&2
+    echo "$linked" >&2
+    exit 1
+  fi
+done
 SKIP_PORTABLE_REFRESH=1 bash deploy/linux/make-deb.sh
 bash deploy/linux/make-appimage.sh
