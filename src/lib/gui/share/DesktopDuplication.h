@@ -6,11 +6,12 @@
 class DesktopDuplication final
 {
 public:
-  DesktopDuplication();
+  explicit DesktopDuplication(const QString &displayName = {});
   ~DesktopDuplication();
   QImage grab();
 private:
   struct State;
+  QString m_displayName;
   bool attempted = false;
   std::unique_ptr<State> d;
 };

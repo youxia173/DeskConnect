@@ -30,6 +30,10 @@ mkdir -p "$OUT_DIR"/{bin,lib,plugins,share/icons,share/applications,share/DeskCo
 
 cp -a "$BUILD_BIN/deskflow" "$OUT_DIR/bin/"
 cp -a "$BUILD_BIN/deskconnect-core" "$OUT_DIR/bin/"
+if [[ -x "$BUILD_BIN/deskconnect-rtc" ]]; then
+  cp -a "$BUILD_BIN/deskconnect-rtc" "$OUT_DIR/bin/"
+  cp -a "$ROOT/src/apps/web-rtc/deskconnect-rtc-NOTICES.txt" "$OUT_DIR/share/DeskConnect/"
+fi
 
 # ---- collect shared libs (exclude glibc / basic system) ----
 is_system_lib() {

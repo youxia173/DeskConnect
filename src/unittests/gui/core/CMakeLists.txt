@@ -30,6 +30,9 @@ create_test(
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/gui"
 )
 set_tests_properties(ScreenShareTests PROPERTIES TIMEOUT 60)
+if(TARGET web-rtc)
+  add_dependencies(ScreenShareTests web-rtc)
+endif()
 
 create_test(
   NAME PeerFilesTests

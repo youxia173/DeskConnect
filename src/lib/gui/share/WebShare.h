@@ -4,6 +4,7 @@
 #include "WindowSource.h"
 #include <QAbstractNativeEventFilter>
 #include <QDialog>
+#include <QDeadlineTimer>
 #include <QPointer>
 #include <QScreen>
 #include <QTimer>
@@ -55,6 +56,11 @@ private:
   QPushButton *m_start, *m_refresh, *m_copy, *m_mute, *m_remove;
   QListWidget *m_list;
   WebStream m_server;
+  std::shared_ptr<VideoCodec> m_encoder;
+#ifdef Q_OS_WIN
+  std::shared_ptr<class DesktopDuplication> m_desktop;
+#endif
+  QDeadlineTimer m_jpegDue;
   QList<WindowSource> m_windows;
   QList<QPointer<QScreen>> m_monitors;
   QPointer<QScreen> m_screen;
@@ -68,5 +74,5 @@ private:
   struct xcb_connection_t *m_xcb = nullptr;
   class QSocketNotifier *m_notifier = nullptr;
   bool m_audioFailed = false;
-  bool m_running = false, m_busy = false, m_wayland = false;
+  bool m_running = false, m_busy = false, m_stillBusy = false, m_wayland = false;
 };

@@ -18,3 +18,15 @@ private:
   struct State;
   std::unique_ptr<State> d;
 };
+
+class WebAudioEncoder final
+{
+public:
+  WebAudioEncoder();
+  ~WebAudioEncoder();
+  bool available() const;
+  QByteArray encode(const QByteArray &pcm);
+private:
+  struct State;
+  std::unique_ptr<State> d;
+};

@@ -8,7 +8,9 @@
 #include "gui/share/VideoCodec.h"
 #include "gui/share/SystemAudio.h"
 #include <QtEndian>
+#include <algorithm>
 #include <cmath>
+#include <QPainter>
 #include "gui/share/ScreenPanel.h"
 #include "net/SecureUtils.h"
 #include <QApplication>
@@ -111,11 +113,27 @@ private Q_SLOTS:
     dialog.show();
     start->click();
     QVERIFY(!network->isEnabled());
+    // Optional browser test of the real share dialog on Qt's virtual display.
+    // It must never capture a physical desktop, use a portal or stream system audio.
+    if (const auto dir = qEnvironmentVariable("DC_WEB_UI_DIR"); !dir.isEmpty()) {
+      QVERIFY(qApp->platformName() == "offscreen");
+      QVERIFY(!dialog.findChild<QCheckBox *>()->isChecked());
+      QFile url(dir + "/url.txt");
+      QVERIFY(url.open(QIODevice::WriteOnly));
+      url.write("http://127.0.0.1:" + QByteArray::number(port->value()));
+      url.close();
+      dialog.close();
+      QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(dir + "/done"), 60000);
+      QVERIFY(row->isVisible());
+      endWeb->click();
+      QVERIFY(!row->isVisible() && network->isEnabled());
+      return;
+    }
     QTcpSocket s;
     s.connectToHost(QHostAddress::LocalHost, port->value());
     QVERIFY(s.waitForConnected(2000));
     s.write("GET / HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(port->value()) + "\r\n\r\n");
-    QTRY_VERIFY(s.peek(16384).contains("</html>"));
+    QTRY_VERIFY(s.peek(65536).contains("</html>"));
     const auto page = s.readAll();
     QVERIFY(page.contains("200 OK"));
     QVERIFY(!page.contains("abcdef"));
@@ -278,6 +296,53 @@ private Q_SLOTS:
     }
   }
 
+  void webSignalingAndCapacity()
+  {
+    WebStream server;
+    QVERIFY(server.start(QHostAddress::LocalHost, 8, 0, "123456"));
+    auto send = [&](QTcpSocket &s, const QByteArray &path, const QByteArray &body) {
+      s.connectToHost(QHostAddress::LocalHost, server.serverPort());
+      QVERIFY(s.waitForConnected(2000));
+      s.write("POST /" + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(server.serverPort()) +
+              "\r\nX-DeskConnect: " + (path == "rtc" ? "rtc" : "view") +
+              "\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+      QTRY_VERIFY(s.bytesAvailable() > 0);
+    };
+    QTcpSocket malformed, invalid, full, replacement;
+    send(malformed, "rtc", "123456");
+    QVERIFY(malformed.readAll().contains("400 Bad Request"));
+    send(invalid, "rtc", server.invitation().section("#join=", 1).toLatin1() + "F");
+    QVERIFY(invalid.readAll().contains("403 Forbidden"));
+    QCOMPARE(server.count(), 0);
+    QTcpSocket clients[8];
+    for (auto &client : clients) {
+      send(client, "watch", "123456");
+      QVERIFY(client.readAll().contains("200 OK"));
+    }
+    QCOMPARE(server.count(), 8);
+    send(full, "watch", "123456");
+    QVERIFY(full.readAll().contains("503 Busy"));
+    clients[0].abort();
+    QTRY_COMPARE(server.count(), 7);
+    send(replacement, "watch", "123456");
+    QVERIFY(replacement.readAll().contains("200 OK"));
+    server.stop();
+    QCOMPARE(server.count(), 0);
+  }
+
+  void webOpus()
+  {
+    WebAudioEncoder audio;
+    if (!audio.available())
+      QSKIP("No libopus encoder, web audio will use PCM");
+    QVERIFY(audio.encode(QByteArray(3839, 0)).isEmpty());
+    for (int i = 0; i < 20; ++i) {
+      auto packet = audio.encode(QByteArray(3840, char(i)));
+      QVERIFY(!packet.isEmpty());
+      QVERIFY(packet.size() < 1200);
+    }
+  }
+
   // Optional loopback fixture for browser tests. Never reads the desktop or audio devices.
   void webFixture()
   {
@@ -298,20 +363,70 @@ private Q_SLOTS:
     QVERIFY(file.open(QIODevice::WriteOnly));
     file.write(server.invitation().toUtf8());
     file.close();
-    QTimer timer;
+    VideoCodec codec;
+    QTimer timer, audioTimer;
+    int counter = 0, sample = 0;
+    bool muteApplied = false;
+    auto soundOn = [&] { return !QFile::exists(dir + "/silent"); };
+    auto status = [&] { server.broadcast('S', QByteArray(1, char(soundOn()))); };
+    connect(&server, &WebStream::changed, this, status);
     connect(&timer, &QTimer::timeout, this, [&] {
-      server.broadcast('S', QByteArray(1, 1));
-      server.broadcast('F', frame);
-      QByteArray tone(4800 * 4, 0);
-      for (int i = 0; i < 4800; ++i) {
-        const auto value = qint16(820 * std::sin(i * 6.283185307179586 * 440 / 48000));
+      if (const auto watchers = server.viewers(); !watchers.isEmpty()) {
+        if (QFile::exists(dir + "/mute") != muteApplied) {
+          muteApplied = !muteApplied;
+          const auto first = std::min_element(watchers.begin(), watchers.end(),
+              [](auto a, auto b) { return a.id < b.id; });
+          server.mute(first->id);
+        }
+        if (QFile::exists(dir + "/ban"))
+          server.ban(watchers.first().id);
+      }
+      if (QFile::exists(dir + "/fallback"))
+        server.fallbackAll();
+      if (server.hasVideoPeers()) {
+        const auto stamp = server.elapsedMs();
+        if (server.takeKeyRequest())
+          codec.restart();
+        bool key = false;
+        {
+          QPainter painter(&image);
+          painter.fillRect(0, 0, image.width(), 30, Qt::blue);
+          painter.fillRect(counter * 14 % 2400, 0, 160, 30, Qt::white);
+        }
+        auto data = codec.encode(image, QFile::exists(dir + "/smooth") ? ShareQuality::Smooth : ShareQuality::Original, key);
+        if (data.isEmpty())
+          server.fallbackAll();
+        else
+          server.video(data, stamp, key);
+      }
+      if (server.jpegViewers() && counter % 3 == 0)
+        server.broadcast('F', frame);
+      if (++counter % 10 == 0) {
+        status();
+        QFile state(dir + "/state.txt");
+        if (state.open(QIODevice::WriteOnly)) {
+          for (auto v : server.viewers())
+            state.write(QByteArray::number(v.id) + (v.rtc ? " RTC" : " JPEG") + (v.muted ? " muted\n" : "\n"));
+        }
+      }
+    });
+    connect(&audioTimer, &QTimer::timeout, this, [&] {
+      if (!server.count() || !soundOn())
+        return;
+      QByteArray tone(960 * 4, 0);
+      for (int i = 0; i < 960; ++i) {
+        const auto value = qint16(820 * std::sin(sample++ * 6.283185307179586 * 440 / 48000));
         qToLittleEndian(value, tone.data() + i * 4);
         qToLittleEndian(value, tone.data() + i * 4 + 2);
       }
       server.broadcast('A', tone);
     });
-    timer.start(100);
+    timer.setTimerType(Qt::PreciseTimer);
+    audioTimer.setTimerType(Qt::PreciseTimer);
+    timer.start(33);
+    audioTimer.start(20);
     QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(dir + "/done"), 60000);
+    server.stop();
   }
 
   void coordinates()

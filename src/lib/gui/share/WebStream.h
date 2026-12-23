@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #pragma once
 #include <QElapsedTimer>
+#include <QProcess>
+#include "VideoCodec.h"
 #include <QHash>
 #include <QSet>
 #include <QTcpServer>
@@ -21,6 +23,8 @@ public:
     quint64 id;
     QString address;
     bool muted = false;
+    bool rtc = false;
+    bool negotiating = false;
   };
   QList<Viewer> viewers() const
   {
@@ -30,14 +34,11 @@ public:
   {
     return m_live.size();
   }
-  int readyViewers() const
-  {
-    int ready = 0;
-    for (auto it = m_live.cbegin(); it != m_live.cend(); ++it)
-      if (it.key()->bytesToWrite() <= 65536)
-        ++ready;
-    return ready;
-  }
+  bool hasVideoPeers() const;
+  bool takeKeyRequest();
+  int jpegViewers() const;
+  void video(const QByteArray &frame, qint64 capturedAt, bool key);
+  void fallbackAll();
   void ban(quint64 id);
   void mute(quint64 id);
   qint64 elapsedMs() const { return m_clock.elapsed(); }
@@ -46,7 +47,22 @@ Q_SIGNALS:
   void changed();
 
 private:
+  struct Endpoint
+  {
+    QProcess *process = nullptr;
+    QByteArray token;
+    bool answered = false, needKey = true;
+  };
+  void negotiate(QTcpSocket *socket);
+  void drop(QTcpSocket *socket, bool fallback);
+  bool command(QTcpSocket *socket, char type, quint32 stamp, const QByteArray &payload);
+  void audio(const QByteArray &pcm);
   void request(QTcpSocket *s);
+  QHash<QTcpSocket *, Endpoint> m_endpoints;
+  std::unique_ptr<WebAudioEncoder> m_opus;
+  QByteArray m_pcm;
+  qint64 m_samples = 0, m_lastKey = -1000;
+  bool m_keyRequested = false;
   void remove(QTcpSocket *s);
   void reply(QTcpSocket *s, QByteArray status, QByteArray body = {});
   QHash<QTcpSocket *, Viewer> m_live;

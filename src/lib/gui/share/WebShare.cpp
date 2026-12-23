@@ -11,6 +11,7 @@
 #include <QSocketNotifier>
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include "DesktopDuplication.h"
 #elif defined(DC_CAPTURE_X11)
 #include <cstdlib>
 #include <xcb/xcb.h>
@@ -46,7 +47,7 @@ WebShare::WebShare(QWidget *parent) : QDialog(parent)
   heading->setStyleSheet("font-size:21px;font-weight:bold");
   layout->addWidget(heading);
   auto *note = new QLabel(
-      tr("浏览器仅可观看。HTTP 未加密，请仅在可信局域网使用。扫码需输入访问码，复制的链接可直接观看，请勿转发。")
+      tr("优先使用 WebRTC，仅供观看。页面、访问码和兼容模式使用未加密的 HTTP，请仅在可信局域网使用。免输码链接请勿转发。")
   );
   note->setWordWrap(true);
   layout->addWidget(note);
@@ -406,6 +407,12 @@ void WebShare::listen()
     stop(tr("无法监听该地址或端口，请刷新网卡或更换端口"));
     return;
   }
+#ifdef Q_OS_WIN
+  // Only duplicate the explicitly selected output. A window or an unknown
+  // monitor must never fall back to sharing the primary desktop.
+  if (m_screen && !m_screen->name().isEmpty() && qApp->platformName() == "windows")
+    m_desktop = std::make_shared<DesktopDuplication>(m_screen->name());
+#endif
   m_url->setText(m_server.url());
   m_copy->setEnabled(true);
   m_qr->setPixmap(QPixmap::fromImage(qr(m_server.url())));
@@ -445,10 +452,15 @@ void WebShare::stop(const QString &message)
   disarmEscape();
   Q_EMIT sharingStatus({});
   setWindowTitle(tr("DeskConnect · 网页共享"));
-  m_busy = false;
+  m_busy = m_stillBusy = false;
   ++m_generation;
   m_timer.stop();
   m_server.stop();
+#ifdef Q_OS_WIN
+  m_desktop.reset();
+#endif
+  m_encoder.reset();
+  m_jpegDue = QDeadlineTimer(0);
   if (m_audio) {
     delete m_audio;
     m_audio = nullptr;
@@ -502,10 +514,14 @@ void WebShare::viewers()
   m_mute->setEnabled(false);
   m_remove->setEnabled(false);
   for (const auto &viewer : m_server.viewers()) {
+    const auto mode = viewer.negotiating ? tr("连接中") : viewer.rtc ? QStringLiteral("WebRTC") : QStringLiteral("JPEG");
     auto *item = new QListWidgetItem(
-        QString("#%1   %2   %3").arg(viewer.id).arg(viewer.address, viewer.muted ? tr("已静音") : QString()), m_list
+        QString("#%1   %2   %3   %4").arg(viewer.id).arg(viewer.address, mode, viewer.muted ? tr("已静音") : QString()),
+        m_list
     );
     item->setData(Qt::UserRole, viewer.id);
+    item->setToolTip(viewer.rtc || viewer.negotiating ? tr("WebRTC 低延迟播放，声音开启时使用 Opus")
+                                : tr("JPEG 兼容播放。若始终未切换到 WebRTC，请检查浏览器的 H.264 支持和局域网 UDP 连接。"));
     if (viewer.id == previous)
       m_list->setCurrentItem(item);
   }
@@ -513,6 +529,8 @@ void WebShare::viewers()
     return;
   if (m_server.count())
     m_pin->setEchoMode(QLineEdit::Password);
+  if (!m_server.hasVideoPeers())
+    m_encoder.reset();
   status();
   if (m_server.count())
     m_server.broadcast('S', QByteArray(1, m_audioFailed ? 2 : char(m_sound->isChecked())));
@@ -564,13 +582,17 @@ void WebShare::capture()
 {
   if (m_busy)
     return;
-  if (!m_server.readyViewers()) {
+  if (!m_server.hasVideoPeers() && (m_stillBusy || !m_server.jpegViewers())) {
     m_timer.start(m_server.count() ? 34 : 100);
     return;
   }
   m_timer.stop();
   const auto capturedAt = m_server.elapsedMs();
   QImage image;
+  bool duplicate = false;
+#ifdef Q_OS_WIN
+  duplicate = m_desktop && m_screen;
+#endif
 #ifdef DC_SHARE_PORTAL
   if (m_portal) {
     image = m_portal->frame();
@@ -580,7 +602,7 @@ void WebShare::capture()
     }
   } else
 #endif
-      if (m_screen) {
+      if (m_screen && !duplicate) {
     const auto bounds = m_screen->geometry();
     image = m_screen->grabWindow(0, 0, 0, bounds.width(), bounds.height()).toImage();
     if (!image.isNull() && bounds.contains(QCursor::pos())) {
@@ -592,27 +614,99 @@ void WebShare::capture()
       p.drawEllipse(QCursor::pos() - bounds.topLeft(), 7, 7);
     }
   }
-  if (image.isNull() && !m_window.id) {
+  if (image.isNull() && !m_window.id && !duplicate) {
     stop(tr("显示器不可用，已停止共享"));
     return;
   }
+  const bool rtc = m_server.hasVideoPeers();
+  const bool jpeg = !m_stillBusy && m_server.jpegViewers() && (!rtc || m_jpegDue.hasExpired());
+  const auto quality = ShareQuality::selected(m_quality);
+  const bool restart = rtc && m_server.takeKeyRequest();
+  if (rtc && !m_encoder)
+    m_encoder = std::make_shared<VideoCodec>();
+  if (!rtc)
+    m_encoder.reset();
+  struct Frame
+  {
+    QByteArray video, still;
+    QImage forJpeg;
+    bool key = false;
+  };
   m_busy = true;
-  auto *job = new QFutureWatcher<QByteArray>(this);
-  connect(job, &QFutureWatcherBase::finished, this, [this, job, capturedAt, generation = m_generation] {
+  auto *job = new QFutureWatcher<Frame>(this);
+  connect(job, &QFutureWatcherBase::finished, this, [this, job, capturedAt, generation = m_generation, rtc, quality] {
     job->deleteLater();
     if (generation != m_generation || !m_running)
       return;
     m_busy = false;
-    const auto data = job->result();
-    if (data.isEmpty()) {
+    if (!m_screen && !m_window.id && !m_portal) {
+      stop(tr("显示器不可用，已停止共享"));
+      return;
+    }
+    const auto frame = job->result();
+#ifdef Q_OS_WIN
+    if (m_desktop && frame.video.isEmpty() && frame.still.isEmpty()) {
+      m_desktop.reset();
+      m_timer.start(1);
+      return;
+    }
+#endif
+    if (rtc && frame.video.isEmpty())
+      m_server.fallbackAll();
+    if (frame.still.isEmpty() && frame.video.isEmpty()) {
       stop(tr("无法采集所选内容，窗口可能已关闭、最小化或不支持捕获。"));
       return;
     }
-    m_timer.start(ShareQuality::nextCaptureMs(data.size(), m_server.elapsedMs() - capturedAt,
-                                              m_server.readyViewers()));
-    m_server.broadcast('F', data, capturedAt);
+    if (!frame.video.isEmpty())
+      m_server.video(frame.video, capturedAt, frame.key);
+    // A legacy browser must not make the low-latency stream wait for
+    // a full-resolution JPEG. At most one extra image is held per share.
+    if (!frame.forJpeg.isNull() && m_server.jpegViewers()) {
+      m_stillBusy = true;
+      auto *still = new QFutureWatcher<QByteArray>(this);
+      connect(still, &QFutureWatcherBase::finished, this, [this, still, generation, capturedAt] {
+        still->deleteLater();
+        if (generation != m_generation || !m_running)
+          return;
+        m_stillBusy = false;
+        const auto data = still->result();
+        if (data.isEmpty() || !m_server.jpegViewers())
+          return;
+        m_server.broadcast('F', data, capturedAt);
+        m_jpegDue = QDeadlineTimer(ShareQuality::nextCaptureMs(data.size(), m_server.elapsedMs() - capturedAt,
+                                                              m_server.jpegViewers()));
+      });
+      still->setFuture(QtConcurrent::run([pixels = frame.forJpeg, quality] { return ShareQuality::encode(pixels, quality); }));
+    }
+    const auto work = m_server.elapsedMs() - capturedAt;
+    const int wait = ShareQuality::nextCaptureMs(frame.still.size(), work, m_server.jpegViewers());
+    if (!frame.still.isEmpty()) {
+      m_server.broadcast('F', frame.still, capturedAt);
+      m_jpegDue = QDeadlineTimer(wait);
+    }
+    m_timer.start(m_server.hasVideoPeers() ? qMax(1, 17 - int(work)) : wait);
   });
-  job->setFuture(QtConcurrent::run([image, window = m_window, quality = ShareQuality::selected(m_quality)] {
-    return ShareQuality::encode(window.id ? window.grab() : image, quality);
+  job->setFuture(QtConcurrent::run([image, window = m_window, quality,
+                                    encoder = m_encoder, jpeg, restart
+#ifdef Q_OS_WIN
+                                    , desktop = m_desktop
+#endif
+                                    ] {
+    Frame frame;
+    auto pixels = window.id ? window.grab() : image;
+#ifdef Q_OS_WIN
+    if (desktop)
+      pixels = desktop->grab();
+#endif
+    if (encoder) {
+      if (restart)
+        encoder->restart();
+      frame.video = encoder->encode(pixels, quality, frame.key);
+    }
+    if (frame.video.isEmpty())
+      frame.still = ShareQuality::encode(pixels, quality);
+    else if (jpeg)
+      frame.forJpeg = pixels;
+    return frame;
   }));
 }

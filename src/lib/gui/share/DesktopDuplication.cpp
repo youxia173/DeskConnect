@@ -16,7 +16,9 @@ struct DesktopDuplication::State
   ComPtr<ID3D11Texture2D> staging;
   QImage latest;
 
-  bool initialize()
+  QPoint origin;
+
+  bool initialize(const QString &displayName)
   {
     ComPtr<IDXGIFactory1> factory;
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
@@ -26,9 +28,12 @@ struct DesktopDuplication::State
       ComPtr<IDXGIOutput> output;
       for (UINT j = 0; SUCCEEDED(adapter->EnumOutputs(j, output.ReleaseAndGetAddressOf())); ++j) {
         DXGI_OUTPUT_DESC desc{};
-        if (FAILED(output->GetDesc(&desc)) || !desc.AttachedToDesktop ||
-            desc.Monitor != MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY))
+        if (FAILED(output->GetDesc(&desc)) || !desc.AttachedToDesktop)
           continue;
+        if (displayName.isEmpty() ? desc.Monitor != MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY)
+                                  : displayName.compare(QString::fromWCharArray(desc.DeviceName), Qt::CaseInsensitive))
+          continue;
+        origin = QPoint(desc.DesktopCoordinates.left, desc.DesktopCoordinates.top);
         // Rotated desktops use the existing GDI path for correct coordinates.
         ComPtr<IDXGIOutput1> primary;
         if (desc.Rotation != DXGI_MODE_ROTATION_IDENTITY || FAILED(output.As(&primary)) ||
@@ -83,7 +88,7 @@ struct DesktopDuplication::State
   }
 };
 
-DesktopDuplication::DesktopDuplication() = default;
+DesktopDuplication::DesktopDuplication(const QString &displayName) : m_displayName(displayName) {}
 DesktopDuplication::~DesktopDuplication() = default;
 
 QImage DesktopDuplication::grab()
@@ -91,7 +96,7 @@ QImage DesktopDuplication::grab()
   if (!attempted) {
     attempted = true;
     d = std::make_unique<State>();
-    if (!d->initialize()) {
+    if (!d->initialize(m_displayName)) {
       qInfo("Screen video capture: using GDI compatibility path");
       d.reset();
     }
@@ -105,10 +110,12 @@ QImage DesktopDuplication::grab()
   }
   auto image = d->latest;
   POINT cursor{};
-  if (!image.isNull() && GetCursorPos(&cursor) && image.rect().contains(cursor.x, cursor.y)) {
+  if (!image.isNull() && GetCursorPos(&cursor)) {
+    const auto pos = QPoint(cursor.x, cursor.y) - d->origin;
+    if (!image.rect().contains(pos))
+      return image;
     QPainter p(&image);
     p.setRenderHint(QPainter::Antialiasing);
-    const QPoint pos(cursor.x, cursor.y);
     p.setPen(QPen(Qt::black, 3));
     p.drawEllipse(pos, 7, 7);
     p.setPen(QPen(Qt::white, 1.5));

@@ -36,6 +36,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.x'
+          cache-dependency-path: src/apps/web-rtc/go.sum
       - uses: ilammy/msvc-dev-cmd@v1
       - uses: ./.github/actions/install-dependencies
         id: deps
@@ -72,7 +76,7 @@ jobs:
             $archive = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
             try {
               $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-              foreach ($required in @('DeskConnect.exe', 'deskconnect-core.exe', 'Qt6Core.dll', 'Qt6Bluetooth.dll', 'avcodec-62.dll', 'avutil-60.dll', 'swscale-9.dll', 'swresample-6.dll', 'platforms/qwindows.dll', 'settings/DeskConnect.conf')) {
+              foreach ($required in @('DeskConnect.exe', 'deskconnect-core.exe', 'deskconnect-rtc.exe', 'deskconnect-rtc-NOTICES.txt', 'Qt6Core.dll', 'Qt6Bluetooth.dll', 'avcodec-62.dll', 'avutil-60.dll', 'swscale-9.dll', 'swresample-6.dll', 'platforms/qwindows.dll', 'settings/DeskConnect.conf')) {
                 $pattern = '(^|/)' + [regex]::Escape($required) + '$'
                 if (-not ($entries -match $pattern)) { throw "Portable ZIP missing $required" }
               }

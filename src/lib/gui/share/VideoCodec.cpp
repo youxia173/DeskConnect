@@ -250,3 +250,66 @@ QImage VideoCodec::decode(const QByteArray &) { return {}; }
 VideoCodec::VideoCodec() { restart(); }
 VideoCodec::~VideoCodec() = default;
 void VideoCodec::restart() { d = std::make_unique<State>(); }
+
+#ifdef DC_AVCODEC
+struct WebAudioEncoder::State
+{
+  AVCodecContext *ctx = nullptr;
+  AVFrame *frame = av_frame_alloc();
+  AVPacket *packet = av_packet_alloc();
+  int64_t pts = 0;
+  bool ready = false;
+
+  State()
+  {
+    const auto *codec = avcodec_find_encoder_by_name("libopus");
+    if (!frame || !packet || !codec || !(ctx = avcodec_alloc_context3(codec)))
+      return;
+    ctx->bit_rate = 128000;
+    ctx->sample_rate = 48000;
+    ctx->time_base = {1, 48000};
+    ctx->sample_fmt = AV_SAMPLE_FMT_S16;
+    av_channel_layout_default(&ctx->ch_layout, 2);
+    if (avcodec_open2(ctx, codec, nullptr) < 0 || ctx->frame_size != 960)
+      return;
+    frame->format = ctx->sample_fmt;
+    frame->sample_rate = ctx->sample_rate;
+    frame->nb_samples = ctx->frame_size;
+    av_channel_layout_default(&frame->ch_layout, 2);
+    ready = av_frame_get_buffer(frame, 0) >= 0;
+  }
+
+  ~State()
+  {
+    // Discard the final delayed Opus samples when this share ends.
+    if (ready && avcodec_send_frame(ctx, nullptr) >= 0)
+      while (avcodec_receive_packet(ctx, packet) >= 0)
+        av_packet_unref(packet);
+    av_packet_free(&packet);
+    av_frame_free(&frame);
+    avcodec_free_context(&ctx);
+  }
+};
+
+bool WebAudioEncoder::available() const { return d->ready; }
+
+QByteArray WebAudioEncoder::encode(const QByteArray &pcm)
+{
+  if (!available() || pcm.size() != 3840 || av_frame_make_writable(d->frame) < 0)
+    return {};
+  memcpy(d->frame->data[0], pcm.constData(), 3840);
+  d->frame->pts = d->pts;
+  d->pts += 960;
+  av_packet_unref(d->packet);
+  if (avcodec_send_frame(d->ctx, d->frame) < 0 || avcodec_receive_packet(d->ctx, d->packet) < 0)
+    return {};
+  return QByteArray(reinterpret_cast<char *>(d->packet->data), d->packet->size);
+}
+#else
+struct WebAudioEncoder::State {};
+bool WebAudioEncoder::available() const { return false; }
+QByteArray WebAudioEncoder::encode(const QByteArray &) { return {}; }
+#endif
+
+WebAudioEncoder::WebAudioEncoder() : d(std::make_unique<State>()) {}
+WebAudioEncoder::~WebAudioEncoder() = default;
