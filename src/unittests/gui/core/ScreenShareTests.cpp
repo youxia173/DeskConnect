@@ -5,6 +5,7 @@
 #include <QLabel>
 #include "gui/share/WebShare.h"
 #include "gui/share/ShareQuality.h"
+#include "gui/share/VideoCodec.h"
 #include "gui/share/SystemAudio.h"
 #include <QtEndian>
 #include <cmath>
@@ -32,6 +33,27 @@ class ScreenShareTests : public QObject
 {
   Q_OBJECT
 private Q_SLOTS:
+  void videoRoundTrip()
+  {
+    if (!VideoCodec::available())
+      QSKIP("Built without FFmpeg");
+    VideoCodec encoder, decoder;
+    for (int i = 0; i < 12; ++i) {
+      const QSize size = i < 8 ? QSize(1280, 720) : QSize(640, 480);
+      QImage image(size, QImage::Format_RGB32);
+      image.fill(i % 2 ? Qt::red : Qt::green);
+      bool key = false;
+      auto bytes = encoder.encode(image, ShareQuality::Original, key);
+      QVERIFY(!bytes.isEmpty());
+      if (!i || i == 8)
+        QVERIFY(key);
+      const auto result = decoder.decode(bytes);
+      QCOMPARE(result.size(), size);
+      const QColor color = result.pixelColor(100, 100);
+      QVERIFY(i % 2 ? color.red() > 200 : color.green() > 200);
+    }
+  }
+
   void framePacing()
   {
     QCOMPARE(ShareQuality::nextCaptureMs(1024, 10), 24);
@@ -651,15 +673,18 @@ private Q_SLOTS:
   void panelSession_data()
   {
     QTest::addColumn<bool>("control");
-    QTest::newRow("view-only") << false;
+    QTest::addColumn<bool>("legacyHost");
+    QTest::newRow("view-only") << false << false;
+    QTest::newRow("legacy-host") << false << true;
 #ifdef Q_OS_WIN
-    QTest::newRow("control-permission") << true;
+    QTest::newRow("control-permission") << true << false;
 #endif
   }
 
   void panelSession()
   {
     QFETCH(bool, control);
+    QFETCH(bool, legacyHost);
     if (QGuiApplication::platformName() != "offscreen")
       QSKIP("Capture only a synthetic offscreen desktop");
     QHostAddress ip;
@@ -692,7 +717,11 @@ private Q_SLOTS:
     sender.show();
     receiver.show();
     sender.findChild<QCheckBox *>()->setChecked(control);
+    if (legacyHost)
+      qputenv("DC_SHARE_JPEG", "1");
     sender.findChild<QPushButton *>("shareScreen")->click();
+    if (legacyHost)
+      qunsetenv("DC_SHARE_JPEG");
     Settings::setValue(Settings::Security::Certificate, temp.filePath("watch.pem"));
     receiver.findChild<QPushButton *>("watchScreen")->click();
     auto viewer = []() -> ScreenView * {
@@ -702,6 +731,10 @@ private Q_SLOTS:
       return nullptr;
     };
     QTRY_VERIFY_WITH_TIMEOUT(viewer() && viewer()->hasFrame(), 6000);
+    if (legacyHost) {
+      QVERIFY(!receiver.m_link.supportsVideo());
+      QVERIFY(viewer()->windowTitle().contains("JPEG"));
+    }
     auto *quality = sender.findChild<QComboBox *>("shareQuality");
     QVERIFY(quality && quality->isEnabled());
     const auto initialFrames = receiver.m_frames;
@@ -744,6 +777,84 @@ private Q_SLOTS:
     QTRY_VERIFY(!viewer());
     QVERIFY(receiver.findChild<QPushButton *>("watchScreen")->isEnabled());
   }
+  void datagramRepair()
+  {
+    const auto key = VideoDatagrams::random(32);
+    const auto bytes = VideoDatagrams::random(23651);
+    auto fragments = VideoDatagrams::split(key, 42, bytes);
+    QVERIFY(fragments.size() > 18);
+    VideoDatagrams receiver;
+    auto damaged = fragments.at(0);
+    damaged[24] ^= 7;
+    QVERIFY(receiver.accept(key, 42, damaged).isEmpty());
+    QVERIFY(receiver.accept(key, 41, fragments.first()).isEmpty());
+    fragments.removeAt(11);
+    fragments.removeAt(0);
+    std::reverse(fragments.begin(), fragments.end());
+    QByteArray recovered;
+    for (const auto &packet : fragments) {
+      const auto ready = receiver.accept(key, 42, packet);
+      if (!ready.isEmpty())
+        recovered = ready;
+    }
+    QCOMPARE(recovered, bytes);
+  }
+
+  void mixedAudience()
+  {
+    if (QGuiApplication::platformName() != "offscreen" || !VideoCodec::available())
+      QSKIP("H.264 offscreen only");
+    QHostAddress ip;
+    for (const auto &addr : QNetworkInterface::allAddresses())
+      if (addr.protocol() == QAbstractSocket::IPv4Protocol && addr.isPrivateUse() && !addr.isLoopback()) {
+        ip = addr;
+        break;
+      }
+    if (ip.isNull())
+      QSKIP("No private IPv4 interface");
+    QTemporaryDir temp;
+    Settings::setSettingsFile(temp.filePath("settings.ini"));
+    Settings::setStateFile(temp.filePath("state.ini"));
+    auto identity = [&](QString name) {
+      auto path = temp.filePath(name);
+      deskflow::generatePemSelfSignedCert(path);
+      auto pin = QSslCertificate::fromPath(path).first().digest(QCryptographicHash::Sha256).toHex();
+      return QJsonObject{{"local", ip.toString()}, {"ip", ip.toString()}, {"pin", QString::fromLatin1(pin)}};
+    };
+    auto host = identity("host.pem"), a = identity("a.pem"), b = identity("b.pem");
+    ScreenPanel sender(nullptr), current(nullptr), legacy(nullptr);
+    sender.routes(QJsonDocument(QJsonObject{{"a", a}, {"b", b}}).toJson());
+    current.routes(QJsonDocument(QJsonObject{{"host", host}}).toJson());
+    legacy.routes(QJsonDocument(QJsonObject{{"host", host}}).toJson());
+    QCOMPARE(sender.m_devices->count(), 3);
+    sender.m_devices->setCurrentIndex(2);
+    QVERIFY(!sender.m_allow->isEnabled());
+    Settings::setValue(Settings::Security::Certificate, temp.filePath("host.pem"));
+    sender.start(true);
+    Settings::setValue(Settings::Security::Certificate, temp.filePath("a.pem"));
+    current.start(false);
+    QTRY_VERIFY_WITH_TIMEOUT(current.m_frames >= 3, 6000);
+    QVERIFY(current.m_video);
+    Settings::setValue(Settings::Security::Certificate, temp.filePath("b.pem"));
+    qputenv("DC_SHARE_JPEG", "1");
+    legacy.start(false);
+    qunsetenv("DC_SHARE_JPEG");
+    const auto before = current.m_frames;
+    QTRY_VERIFY_WITH_TIMEOUT(legacy.m_frames >= 3 && current.m_frames > before, 6000);
+    QCOMPARE(sender.m_viewers.size(), 2);
+    QVERIFY(!legacy.m_video && !legacy.m_link.supportsVideo());
+    QVERIFY(!legacy.m_control && !current.m_control && !sender.m_control);
+    current.m_link.send('M', QByteArray(8, 0));
+    sender.routes(QJsonDocument(QJsonObject{{"a", a}}).toJson());
+    QTRY_VERIFY(!legacy.m_ready);
+    const auto remaining = current.m_frames;
+    QTRY_VERIFY(current.m_frames > remaining);
+    QCOMPARE(sender.m_viewers.size(), 1);
+    QCOMPARE(sender.m_inputs, 0u);
+    current.finish("test");
+    QTRY_VERIFY(!sender.m_serving);
+  }
+
   void transport()
   {
     QHostAddress ip;
@@ -777,6 +888,23 @@ private Q_SLOTS:
     host.send('F', QByteArray(3000000, 'f'));
     QTRY_COMPARE(incoming.count(), 1);
     QCOMPARE(incoming.at(0).at(1).toByteArray(), QByteArray(3000000, 'f'));
+    if (host.supportsVideo()) {
+      QTRY_VERIFY(host.usingUdp());
+      for (int i = 0; i < 2; ++i) {
+        auto data = VideoDatagrams::random(18002);
+        host.sendVideo(data);
+        QTRY_COMPARE(incoming.count(), 2 + i);
+        QCOMPARE(incoming.last().at(1).toByteArray(), data);
+        QVERIFY(viewer.lastVideoUdp());
+        // Withhold ACK to trigger a TLS repair. The receiver must not
+        // display the same frame twice, even if both copies arrive.
+        QTest::qWait(110);
+        QCOMPARE(incoming.count(), 2 + i);
+        viewer.send('A');
+        QTest::qWait(40);
+      }
+      QTRY_VERIFY(!host.usingUdp());
+    }
     viewer.stop();
     QTRY_VERIFY(!host.active());
     QVERIFY(!disconnected.isEmpty());

@@ -16,7 +16,7 @@ public:
   ~ScreenView() override;
   void configureGame(const QKeySequence &shortcut, bool supported, gameMouse::Mode mode = gameMouse::Mode::Smart);
   void reportCapture(bool captured);
-  void display(const QImage &image);
+  void display(const QImage &image, const QString &format = {});
   bool hasFrame() const
   {
     return !m_image.isNull();
@@ -65,6 +65,8 @@ private:
   bool m_rawMouse = false;
 #endif
   QString m_title;
+  QElapsedTimer m_rate;
+  int m_drawn = 0;
   QImage m_image;
   QWidget *m_strip;
   QCheckBox *m_control;

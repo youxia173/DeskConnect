@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #pragma once
 #include "ScreenInput.h"
+#include "VideoCodec.h"
 #include "ScreenLink.h"
 #include "ScreenView.h"
 #include <QElapsedTimer>
+#include <QDeadlineTimer>
 #include <QPointer>
 #include <QScreen>
 #include <QWidget>
@@ -38,6 +40,7 @@ private:
   QTimer m_captureTimer;
   bool m_crossGame = false;
 #ifdef Q_OS_WIN
+  std::shared_ptr<class DesktopDuplication> m_desktop;
   static QImage capturePrimaryDesktop();
   bool captionClick(WId target, QPoint position, bool down);
   int m_captionHit = 0;
@@ -48,6 +51,24 @@ private:
   void receive(char type, const QByteArray &data);
   void capture();
   void sendFrame(const QByteArray &bytes);
+  struct ViewerState
+  {
+    bool waiting = false, video = false, needsKey = true;
+    QByteArray pending;
+  };
+  struct Images
+  {
+    QByteArray h264, jpeg, legacy;
+    bool key = false;
+  };
+  void joinViewer(ScreenLink *peer);
+  void distribute(const Images &images);
+  QHash<ScreenLink *, ViewerState> m_viewers;
+  QJsonObject m_audience;
+  QDeadlineTimer m_jpegDue;
+  bool m_group = false, m_video = false, m_restart = false;
+  std::shared_ptr<VideoCodec> m_codec;
+  bool groupSelected() const;
   QByteArray m_nextFrame;
   QElapsedTimer m_ackClock, m_queuedClock;
   void sendInput(char type, int a, int b);

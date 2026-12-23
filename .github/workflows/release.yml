@@ -47,7 +47,15 @@ jobs:
         run: |
           cmake -P cmake/tests/GitVersionTests.cmake
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DSKIP_BUILD_TESTS=ON ${{ steps.deps.outputs.vcpkg-cmake-config }}
+          $sdk = 'ffmpeg-n8.1-latest-win64-lgpl-shared-8.1'
+          $base = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest'
+          $zip = Join-Path $env:RUNNER_TEMP "$sdk.zip"
+          Invoke-WebRequest "$base/checksums.sha256" -OutFile "$zip.sha256"
+          $expected = (Get-Content "$zip.sha256" | Where-Object { $_.EndsWith(" $sdk.zip") }) -split '\s+'
+          Invoke-WebRequest "$base/$sdk.zip" -OutFile $zip
+          if (!$expected -or (Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected[0]) { throw 'FFmpeg checksum mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+          cmake -S . -B build-release -G Ninja "-DDC_FFMPEG_ROOT=$env:RUNNER_TEMP/$sdk" -DCMAKE_BUILD_TYPE=Release -DSKIP_BUILD_TESTS=ON ${{ steps.deps.outputs.vcpkg-cmake-config }}
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build-release --parallel 4
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -64,7 +72,7 @@ jobs:
             $archive = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
             try {
               $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-              foreach ($required in @('DeskConnect.exe', 'deskconnect-core.exe', 'Qt6Core.dll', 'Qt6Bluetooth.dll', 'platforms/qwindows.dll', 'settings/DeskConnect.conf')) {
+              foreach ($required in @('DeskConnect.exe', 'deskconnect-core.exe', 'Qt6Core.dll', 'Qt6Bluetooth.dll', 'avcodec-62.dll', 'avutil-60.dll', 'swscale-9.dll', 'swresample-6.dll', 'platforms/qwindows.dll', 'settings/DeskConnect.conf')) {
                 $pattern = '(^|/)' + [regex]::Escape($required) + '$'
                 if (-not ($entries -match $pattern)) { throw "Portable ZIP missing $required" }
               }

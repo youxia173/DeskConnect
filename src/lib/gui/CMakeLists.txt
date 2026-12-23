@@ -65,6 +65,10 @@ add_library(${target} STATIC
   share/SystemAudio.h
   share/ShareQuality.h
   share/ShareQuality.cpp
+  share/VideoDatagrams.cpp
+  share/VideoDatagrams.h
+  share/VideoCodec.cpp
+  share/VideoCodec.h
   share/ScreenPanel.h
   share/ScreenPanel.cpp
   share/ScreenView.h
@@ -191,13 +195,44 @@ target_link_libraries(${target}
   PRIVATE Qt6::Concurrent
 )
 
+set(DC_FFMPEG_ROOT "" CACHE PATH "FFmpeg shared SDK (Windows x64)")
+if(WIN32 AND DC_FFMPEG_ROOT)
+  target_include_directories(gui SYSTEM PRIVATE "${DC_FFMPEG_ROOT}/include")
+  foreach(lib avcodec avutil swscale)
+    target_link_libraries(gui PRIVATE "${DC_FFMPEG_ROOT}/lib/${lib}.lib")
+  endforeach()
+  foreach(lib avcodec avutil swscale swresample)
+    file(GLOB runtime "${DC_FFMPEG_ROOT}/bin/${lib}-*.dll")
+    if(NOT runtime)
+      message(FATAL_ERROR "FFmpeg runtime missing: ${lib}")
+    endif()
+    foreach(dll IN LISTS runtime)
+      add_custom_command(TARGET gui POST_BUILD COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:deskflow>"
+                         COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                         "${dll}" "$<TARGET_FILE_DIR:deskflow>/" VERBATIM)
+      install(FILES "${dll}" DESTINATION .)
+    endforeach()
+  endforeach()
+  install(FILES "${DC_FFMPEG_ROOT}/LICENSE.txt" DESTINATION . RENAME FFmpeg-LICENSE.txt)
+  target_compile_definitions(gui PRIVATE DC_AVCODEC)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(VIDEO_AV QUIET IMPORTED_TARGET libavcodec>=59 libavutil libswscale)
+  if(VIDEO_AV_FOUND)
+    target_link_libraries(gui PRIVATE PkgConfig::VIDEO_AV)
+    target_compile_definitions(gui PRIVATE DC_AVCODEC)
+  endif()
+endif()
+
 if(ENABLE_BLUETOOTH)
   target_link_libraries(${target} PUBLIC Qt6::Bluetooth)
   target_compile_definitions(${target} PRIVATE DESKCONNECT_BLUETOOTH)
 endif()
 
 if(WIN32)
-  target_sources(${target} PRIVATE core/DirectEthernetAddress.cpp core/DirectEthernetAddress.h)
+  target_sources(${target} PRIVATE core/DirectEthernetAddress.cpp core/DirectEthernetAddress.h
+                 share/DesktopDuplication.cpp share/DesktopDuplication.h)
+  target_link_libraries(gui PRIVATE d3d11 dxgi)
   target_link_libraries(${target} PUBLIC wlanapi dwmapi shell32 iphlpapi ws2_32 ole32 user32 gdi32)
 endif()
 

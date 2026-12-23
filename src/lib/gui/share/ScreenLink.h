@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #pragma once
 #include <QJsonObject>
+#include <QUdpSocket>
+#include <QSet>
+#include "VideoDatagrams.h"
 #include <QSslConfiguration>
 #include <QSslSocket>
 #include <QTcpServer>
@@ -14,6 +17,12 @@ public:
   bool start(const QJsonObject &route, const QString &pem, bool share);
   void stop();
   void send(char type, const QByteArray &data = {});
+  bool supportsVideo() const;
+  bool usingUdp() const { return m_udpReady; }
+  bool lastVideoUdp() const { return m_lastVideoUdp; }
+  void sendVideo(const QByteArray &frame);
+  void allowAudience(const QJsonObject &routes);
+  void pruneAudience(const QJsonObject &routes);
   bool supportsHighResolution() const;
   bool supportsRelativeMouse() const;
   bool supportsGameCapture() const;
@@ -25,6 +34,8 @@ public:
 
 Q_SIGNALS:
   void ready();
+  void joined(ScreenLink *peer);
+  void departed(ScreenLink *peer);
   void packet(char type, const QByteArray &data);
   void ended(const QString &reason);
 
@@ -32,6 +43,24 @@ private:
   void incomingConnection(qintptr fd) override;
   void attach(QSslSocket *socket);
   void read();
+  void acceptViewer(QSslSocket *s);
+  void offerVideo();
+  bool videoControl(char type, const QByteArray &data);
+  void readDatagrams();
+  void repair();
+  void deliver(quint64 id, const QByteArray &bytes);
+  QJsonObject m_audience;
+  QSet<ScreenLink *> m_peers;
+  QSet<QByteArray> m_pins;
+  bool m_group = false, m_hello = false;
+  QUdpSocket m_udp;
+  QTimer m_retry;
+  VideoDatagrams m_assembly;
+  QByteArray m_key, m_challenge, m_retryFrame;
+  quint64 m_sequence = 0;
+  quint16 m_port = 0;
+  bool m_udpReady = false, m_lastVideoUdp = false;
+  int m_repairs = 0;
   void fail(const QString &reason);
   bool matches() const;
 

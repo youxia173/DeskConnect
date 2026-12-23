@@ -224,12 +224,24 @@ void ScreenView::allowControl(bool allowed)
   m_strip->resize(width(), m_strip->sizeHint().height());
 }
 
-void ScreenView::display(const QImage &image)
+void ScreenView::display(const QImage &image, const QString &format)
 {
-  if (m_image.size() != image.size()) {
-    if (m_image.isNull())
-      m_title = windowTitle();
-    setWindowTitle(tr("%1 · %2 × %3").arg(m_title).arg(image.width()).arg(image.height()));
+  if (m_image.isNull()) {
+    m_title = windowTitle();
+    m_rate.start();
+  }
+  ++m_drawn;
+  const auto elapsed = m_rate.elapsed();
+  if (m_image.size() != image.size() || elapsed >= 1000) {
+    QString title = tr("%1 · %2 × %3").arg(m_title).arg(image.width()).arg(image.height());
+    if (!format.isEmpty())
+      title += " · " + format;
+    if (elapsed >= 1000) {
+      title += tr(" · %1 FPS").arg(qRound(m_drawn * 1000.0 / elapsed));
+      m_drawn = 0;
+      m_rate.restart();
+    }
+    setWindowTitle(title);
   }
   m_image = image;
   startIfAuthorized();

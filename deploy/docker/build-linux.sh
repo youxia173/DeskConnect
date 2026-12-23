@@ -16,5 +16,6 @@ bash deploy/linux/make-portable.sh
 # The Bluetooth bridge lives in the GUI, not deskconnect-core. Do not publish
 # a release that silently omits its Qt runtime dependency.
 test -f "$PWD/dist/DeskConnect/lib/libQt6Bluetooth.so.6"
+compgen -G "$PWD/dist/DeskConnect/lib/libavcodec.so.*" >/dev/null
 SKIP_PORTABLE_REFRESH=1 bash deploy/linux/make-deb.sh
 bash deploy/linux/make-appimage.sh

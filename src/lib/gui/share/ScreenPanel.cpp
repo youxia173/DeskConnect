@@ -26,9 +26,12 @@
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtEndian>
+#include <algorithm>
+#include <utility>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include "DesktopDuplication.h"
 // The primary desktop starts at (0, 0) in physical pixels. Only thread-local
 // GDI objects are used here; QScreen and widgets stay on the GUI thread.
 QImage ScreenPanel::capturePrimaryDesktop()
@@ -209,7 +212,19 @@ ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
   connect(m_share, &QPushButton::clicked, this, [this] { start(true); });
   connect(m_watch, &QPushButton::clicked, this, [this] { start(false); });
   connect(m_stop, &QPushButton::clicked, this, [this] { finish(tr("已停止")); });
-  connect(m_devices, &QComboBox::currentIndexChanged, this, [this] { m_allow->setChecked(false); });
+  connect(m_devices, &QComboBox::currentIndexChanged, this, [this] {
+    m_allow->setChecked(false);
+    refresh();
+  });
+  connect(&m_link, &ScreenLink::joined, this, &ScreenPanel::joinViewer);
+  connect(&m_link, &ScreenLink::departed, this, [this](ScreenLink *peer) {
+    if (m_group && m_viewers.remove(peer)) {
+      if (m_viewers.isEmpty() && m_ready)
+        finish(tr("所有观看者已退出"));
+      else
+        updateAccess();
+    }
+  });
   m_captureTimer.setInterval(30);
   connect(&m_captureTimer, &QTimer::timeout, this, [this] {
     if (m_ready && m_serving && m_control && !m_crossing && m_link.supportsGameCapture() && m_captureProbe.poll())
@@ -223,6 +238,7 @@ ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
       return;
     }
     m_ready = true;
+    m_video = m_link.supportsVideo();
     qInfo("Screen sharing: viewer authenticated, control permission=%d", int(m_control));
     updateAccess();
     m_timer.setTimerType(Qt::PreciseTimer);
@@ -266,12 +282,24 @@ void ScreenPanel::reset()
 void ScreenPanel::routes(const QByteArray &json)
 {
   const auto devices = QJsonDocument::fromJson(json).object();
-  if ((m_serving || m_link.active()) && devices.value(m_target).toObject() != m_route)
+  if (m_group) {
+    // A portal permission dialog may keep us waiting while connections change.
+    for (const auto &id : m_audience.keys())
+      if (devices.value(id) != m_audience.value(id))
+        m_audience.remove(id);
+    if (m_audience.isEmpty())
+      finish(tr("共享设备已断开"));
+    else
+      m_link.pruneAudience(m_audience);
+  } else if ((m_serving || m_link.active()) && devices.value(m_target).toObject() != m_route)
     finish(tr("设备已断开或身份已改变"));
   if (m_routes == devices)
     return;
   m_routes = devices;
   const auto previous = m_devices->currentData();
+  const bool all = m_group && groupSelected();
+  const QSignalBlocker block(m_devices);
+  m_allow->setChecked(false);
   m_devices->clear();
   for (auto i = devices.begin(); i != devices.end(); ++i) {
     const auto route = i.value().toObject();
@@ -281,10 +309,22 @@ void ScreenPanel::routes(const QByteArray &json)
     m_devices->addItem(label + "  ·  " + route["ip"].toString(), i.key());
   }
   qInfo("Screen sharing: %d eligible device(s)", m_devices->count());
+  // Never silently expand a session to another interface.
+  bool sameInterface = true;
+  for (auto i = devices.begin(); i != devices.end(); ++i)
+    sameInterface &= i.value().toObject()["local"] == devices.begin().value().toObject()["local"];
+  if (sameInterface && m_devices->count() >= 2 && m_devices->count() <= 8)
+    m_devices->addItem(tr("全部已连接设备 · %1 台 · 仅观看").arg(m_devices->count()));
   const auto old = m_devices->findData(previous);
   if (m_devices->count())
-    m_devices->setCurrentIndex(qMax(0, old));
+    m_devices->setCurrentIndex(all && !m_devices->itemData(m_devices->count() - 1).isValid()
+                                  ? m_devices->count() - 1 : qMax(0, old));
   refresh();
+}
+
+bool ScreenPanel::groupSelected() const
+{
+  return m_devices->currentIndex() >= 0 && !m_devices->currentData().isValid();
 }
 
 void ScreenPanel::refresh()
@@ -292,13 +332,13 @@ void ScreenPanel::refresh()
   const bool idle = !m_serving && !m_link.active();
   const bool available = idle && m_devices->count();
   m_devices->setEnabled(available);
-  m_allow->setEnabled(available);
+  m_allow->setEnabled(available && !groupSelected());
   m_quality->setEnabled(idle || m_serving);
   m_releaseKey->setEnabled(idle);
   m_gameEdit->setEnabled(idle && !m_crossGame);
   m_gameMode->setEnabled(idle && !m_crossGame && !m_gameEdit->keySequence().isEmpty());
   m_share->setEnabled(available);
-  m_watch->setEnabled(available);
+  m_watch->setEnabled(available && !groupSelected());
   m_stop->setVisible(!idle);
   m_stop->setText(m_serving ? tr("停止共享") : tr("结束查看"));
   if (!m_devices->count())
@@ -311,7 +351,17 @@ void ScreenPanel::start(bool share)
 {
   if (m_serving || m_link.active() || m_devices->currentIndex() < 0)
     return;
-  m_target = m_devices->currentData().toString();
+  if (!share && groupSelected())
+    return;
+  m_group = share && groupSelected();
+  if (m_group) {
+    m_jpegDue = QDeadlineTimer(0);
+    for (int i = 0; i < m_devices->count() - 1; ++i) {
+      const auto id = m_devices->itemData(i).toString();
+      m_audience.insert(id, m_routes.value(id));
+    }
+  }
+  m_target = m_group ? m_devices->itemData(0).toString() : m_devices->currentData().toString();
   m_route = m_routes.value(m_target).toObject();
   if (!Settings::value(Settings::Security::TlsEnabled).toBool() ||
       Settings::value(Settings::Bluetooth::Enabled).toBool()) {
@@ -319,6 +369,7 @@ void ScreenPanel::start(bool share)
     return;
   }
   m_serving = share;
+  m_codec = std::make_shared<VideoCodec>();
   m_inputs = m_frames = m_blocked = m_releases = 0;
   m_relativeCount = 0;
   m_relativeX = m_relativeY = 0;
@@ -326,7 +377,10 @@ void ScreenPanel::start(bool share)
   m_phase.invalidate();
   if (share) {
     m_screen = QApplication::primaryScreen();
-    m_control = m_allow->isChecked();
+#ifdef Q_OS_WIN
+    m_desktop = std::make_shared<DesktopDuplication>();
+#endif
+    m_control = !m_group && m_allow->isChecked();
 #ifdef Q_OS_LINUX
     if (QApplication::platformName().startsWith("wayland") ||
         (QApplication::platformName() == "xcb" && qEnvironmentVariable("XDG_SESSION_TYPE") == "wayland")) {
@@ -365,6 +419,8 @@ void ScreenPanel::openLink()
   }
   if (!m_link.active())
     return;
+  if (m_group)
+    m_link.allowAudience(m_audience);
   refresh();
   if (!share) {
     m_status->setText(tr("正在连接对方屏幕…"));
@@ -390,7 +446,7 @@ void ScreenPanel::openLink()
 void ScreenPanel::trace(const QString &event)
 {
   const auto stats = m_input.stats();
-  const auto line =
+  auto line =
       QStringLiteral("ScreenShare %1 %2 allowed=%3 crossing=%4 frames=%5 inputs=%6 blocked=%7 releases=%8 "
                      "winAccepted=%9 winRejected=%10 lastError=%11 busy=%12 awaitingAck=%13 phaseMs=%14 "
                      "maxWorkMs=%15 maxAckMs=%16 minimized=%17 hidden=%18 relative=%19 total=(%20,%21)")
@@ -412,6 +468,8 @@ void ScreenPanel::trace(const QString &event)
           .arg(window()->isMinimized())
           .arg(!window()->isVisible())
           .arg(m_relativeCount).arg(m_relativeX).arg(m_relativeY);
+  line += QStringLiteral(" video=%1 udp=%2 viewers=%3")
+              .arg(m_video).arg(m_link.usingUdp()).arg(m_viewers.size());
   m_maxWork = m_maxAck = 0;
   qInfo().noquote() << line;
   // The GUI log panel is separate from the core log exported by Save As.
@@ -434,6 +492,13 @@ void ScreenPanel::finish(const QString &reason)
   ++m_generation;
   m_timer.stop();
   m_nextFrame.clear();
+  m_viewers.clear();
+  m_audience = {};
+  m_group = m_video = m_restart = false;
+  m_codec.reset();
+#ifdef Q_OS_WIN
+  m_desktop.reset();
+#endif
   m_link.stop();
 #ifdef Q_OS_WIN
   m_captionHit = 0;
@@ -479,6 +544,15 @@ void ScreenPanel::updateAccess()
   if (!m_diagnostics.isActive())
     m_diagnostics.start(3000);
   trace("access");
+  if (m_group) {
+    const auto text = tr("正在共享 · %1 台观看 · 仅观看").arg(m_viewers.size());
+    m_status->setText(text);
+    if (m_indicator) {
+      m_indicator->setText(text);
+      m_banner->adjustSize();
+    }
+    return;
+  }
   if (m_serving) {
     if (!allow)
       releaseRemoteInput();
@@ -523,13 +597,25 @@ void ScreenPanel::sendFrame(const QByteArray &bytes)
 {
   m_ack = true;
   m_ackClock.start();
-  m_link.send('F', bytes);
+  if (bytes.at(0) == 'N')
+    m_link.sendVideo(bytes.mid(1));
+  else
+    m_link.send('F', bytes.mid(1));
 }
 
 void ScreenPanel::capture()
 {
   if (!m_ready || !m_serving || m_busy || !m_nextFrame.isEmpty())
     return;
+  if (m_group) {
+    bool ready = false;
+    for (const auto &viewer : std::as_const(m_viewers))
+      ready |= !viewer.waiting && (viewer.video || m_jpegDue.hasExpired());
+    if (!ready) {
+      m_timer.start(5);
+      return;
+    }
+  }
   if (!m_screen || m_screen != QApplication::primaryScreen()) {
     finish(tr("显示器已断开"));
     return;
@@ -568,22 +654,55 @@ void ScreenPanel::capture()
       return;
     }
   }
+  bool video = m_video;
+  bool jpeg = !m_group && !m_video && m_link.supportsHighResolution();
+  bool legacy = !m_group && !m_link.supportsHighResolution();
+  for (auto i = m_viewers.cbegin(); i != m_viewers.cend(); ++i) {
+    if (i->waiting || (!i->video && !m_jpegDue.hasExpired()))
+      continue;
+    if (i->video)
+      video = true;
+    else if (i.key()->supportsHighResolution())
+      jpeg = true;
+    else
+      legacy = true;
+  }
   m_busy = true;
-  auto *job = new QFutureWatcher<QByteArray>(this);
-  connect(job, &QFutureWatcherBase::finished, this, [this, job, generation = m_generation] {
+  auto *job = new QFutureWatcher<Images>(this);
+  connect(job, &QFutureWatcherBase::finished, this, [this, job, generation = m_generation, video] {
     job->deleteLater();
     if (generation != m_generation)
       return;
     m_busy = false;
-    m_maxWork = qMax(m_maxWork, m_phase.elapsed());
-    const auto bytes = job->result();
-    if (bytes.isEmpty()) {
+    const auto work = m_phase.elapsed();
+    m_maxWork = qMax(m_maxWork, work);
+    const auto images = job->result();
+    if (images.h264.isEmpty() && images.legacy.isEmpty() && images.jpeg.isEmpty()) {
       finish(tr("无法采集或编码桌面画面"));
       return;
     }
-    // Encode in parallel with the previous frame's network/decode phase.
-    // Older viewers can only decode one frame at a time.
-    m_timer.start(ShareQuality::nextCaptureMs(bytes.size(), m_phase.elapsed()));
+    if (video && images.h264.isEmpty()) {
+      m_video = false;
+      for (auto &v : m_viewers)
+        v.video = false;
+    }
+    const auto largest = qMax(images.jpeg.size(), images.legacy.size());
+    const int jpegDelay = ShareQuality::nextCaptureMs(largest, work, qMax(1, int(m_viewers.size())));
+    if (m_group && largest)
+      m_jpegDue = QDeadlineTimer(jpegDelay);
+    // A legacy viewer's JPEG budget should not cap the H.264 frame rate.
+    const bool hasVideo = m_video || std::any_of(m_viewers.cbegin(), m_viewers.cend(),
+                                                  [](const auto &peer) { return peer.video; });
+    m_timer.start(hasVideo ? qMax(1, 17 - int(work)) : jpegDelay);
+    if (m_group) {
+      distribute(images);
+      return;
+    }
+    if (!images.h264.isEmpty() && !m_video)
+      return; // The viewer switched to JPEG while this frame was encoding.
+    const QByteArray bytes = images.h264.isEmpty()
+        ? QByteArray("F") + (images.jpeg.isEmpty() ? images.legacy : images.jpeg)
+        : QByteArray("N") + images.h264;
     if (m_ack) {
       m_nextFrame = bytes;
       m_queuedClock.start();
@@ -591,18 +710,109 @@ void ScreenPanel::capture()
       sendFrame(bytes);
     }
   });
+  const bool restart = m_restart && video;
+  if (restart)
+    m_restart = false;
+  job->setFuture(QtConcurrent::run([image, codec = m_codec, quality = ShareQuality::selected(m_quality),
+                                     video, jpeg, legacy, restart
 #ifdef Q_OS_WIN
-  if (nativeDesktop) {
-    job->setFuture(QtConcurrent::run([quality = ShareQuality::selected(m_quality),
-                                      legacy = !m_link.supportsHighResolution()] {
-      return ShareQuality::encode(capturePrimaryDesktop(), quality, legacy);
-    }));
-    return;
-  }
+                                     , nativeDesktop, desktop = m_desktop
 #endif
-  job->setFuture(QtConcurrent::run(
-      &ShareQuality::encode, image, ShareQuality::selected(m_quality), !m_link.supportsHighResolution()
-  ));
+                                     ]() mutable {
+#ifdef Q_OS_WIN
+    if (nativeDesktop) {
+      image = desktop->grab();
+      if (image.isNull())
+        image = capturePrimaryDesktop();
+    }
+#endif
+    Images result;
+    if (video) {
+      if (restart)
+        codec->restart();
+      result.h264 = codec->encode(image, quality, result.key);
+    }
+    if (jpeg || (video && result.h264.isEmpty()))
+      result.jpeg = ShareQuality::encode(image, quality);
+    if (legacy)
+      result.legacy = ShareQuality::encode(image, quality, true);
+    return result;
+  }));
+}
+
+void ScreenPanel::joinViewer(ScreenLink *peer)
+{
+  if (!m_group || !m_serving)
+    return;
+  m_viewers.insert(peer, {false, peer->supportsVideo(), true, {}});
+  if (peer->supportsVideo() && m_ready)
+    m_restart = true;
+  connect(peer, &ScreenLink::packet, this, [this, peer](char type, const QByteArray &data) {
+    auto it = m_viewers.find(peer);
+    if (it == m_viewers.end())
+      return;
+    if ((type == 'A' || type == 'X') && data.isEmpty() && it->waiting) {
+      it->waiting = false;
+      if (type == 'X') {
+        it->video = false;
+        it->pending.clear();
+      }
+      ++m_frames;
+      if (it->video && !it->pending.isEmpty()) {
+        QByteArray next;
+        next.swap(it->pending);
+        it->waiting = true;
+        peer->sendVideo(next);
+      }
+    }
+    // Read-only viewers cannot feed input into the regular control path.
+  });
+  peer->send('V');
+  if (!m_group)
+    return;
+  updateAccess();
+  if (!m_ready) {
+    m_ready = true;
+    m_timer.setTimerType(Qt::PreciseTimer);
+    m_timer.setSingleShot(true);
+    capture();
+  }
+}
+
+void ScreenPanel::distribute(const Images &images)
+{
+  // A slow peer skips frames and resumes at an independently decodable
+  // picture. Never deliver a delta to a peer missing its references.
+  for (auto *peer : m_viewers.keys()) {
+    auto it = m_viewers.find(peer);
+    if (it == m_viewers.end())
+      continue;
+    if (it->waiting) {
+      if (it->video && !images.h264.isEmpty() && (images.key || !it->needsKey)) {
+        if (it->pending.isEmpty() || images.key) {
+          it->pending = images.h264;
+          it->needsKey = false;
+        } else {
+          it->pending.clear();
+          it->needsKey = true;
+        }
+      }
+      continue;
+    }
+    if (it->video) {
+      if (images.h264.isEmpty() || (it->needsKey && !images.key))
+        continue;
+      it->needsKey = false;
+      it->waiting = true;
+      peer->sendVideo(images.h264);
+    } else {
+      const auto &data = peer->supportsHighResolution() ? images.jpeg : images.legacy;
+      if (!data.isEmpty()) {
+        it->waiting = true;
+        peer->send('F', data);
+      }
+    }
+  }
 }
 
 void ScreenPanel::sendInput(char type, int a, int b)
@@ -673,6 +883,15 @@ bool ScreenPanel::captionClick(WId target, QPoint position, bool down)
 void ScreenPanel::receive(char type, const QByteArray &data)
 {
   if (m_serving && m_ready) {
+    if (type == 'X' && m_video && data.isEmpty() && m_ack) {
+      m_video = false;
+      m_ack = false;
+      m_nextFrame.clear();
+      if (!m_busy)
+        m_timer.start(1);
+      qWarning("Screen video: decoder requested JPEG compatibility");
+      return;
+    }
     if (type == 'A' && data.isEmpty() && m_ack) {
       m_maxAck = qMax(m_maxAck, m_ackClock.elapsed());
       ++m_frames;
@@ -685,6 +904,8 @@ void ScreenPanel::receive(char type, const QByteArray &data)
         // After a stall grab a fresh desktop instead of showing an old action.
         if (m_queuedClock.elapsed() <= 80)
           sendFrame(next);
+        else if (next.at(0) == 'N')
+          m_restart = true;
       }
       return;
     }
@@ -744,28 +965,36 @@ void ScreenPanel::receive(char type, const QByteArray &data)
         m_view->reportCapture(data[0] == 1);
       return;
     }
-    if (type == 'F' && m_ready && !m_busy && m_view) {
+    const bool video = type == 'N' && m_link.supportsVideo();
+    if ((type == 'F' || video) && m_ready && !m_busy && m_view) {
       m_phase.start();
       m_busy = true;
       auto *job = new QFutureWatcher<QImage>(this);
-      connect(job, &QFutureWatcherBase::finished, this, [this, job, generation = m_generation] {
+      connect(job, &QFutureWatcherBase::finished, this, [this, job, video, generation = m_generation] {
         job->deleteLater();
         if (generation != m_generation || !m_view)
           return;
         m_busy = false;
         const auto frame = job->result();
+        if (video && frame.isNull()) {
+          m_link.send('X');
+          return;
+        }
         if (frame.isNull()) {
           finish(tr("画面解码失败"));
           return;
         }
+        m_video = video;
         if (!m_view->hasFrame())
           qInfo("Screen sharing: received first frame, %d x %d", frame.width(), frame.height());
         ++m_frames;
         m_maxWork = qMax(m_maxWork, m_phase.elapsed());
-        m_view->display(frame);
+        m_view->display(frame, video ? (m_link.lastVideoUdp() ? "H.264 / UDP" : "H.264 / TLS") : "JPEG / TLS");
         m_link.send('A');
       });
-      job->setFuture(QtConcurrent::run(&ScreenPanel::decode, data));
+      job->setFuture(QtConcurrent::run([codec = m_codec, data, video] {
+        return video ? codec->decode(data) : ScreenPanel::decode(data);
+      }));
       return;
     }
   }
