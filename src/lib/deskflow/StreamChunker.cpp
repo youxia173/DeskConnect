@@ -96,9 +96,12 @@ void StreamChunker::pump()
   }
 
   try {
+    const bool interactive = m_stream->interactive();
+    const size_t chunkSize = interactive ? 16 * 1024 : g_chunkSize;
+    const uint32_t backlog = interactive ? 32 * 1024 : g_maxQueuedOutputBytes;
     size_t chunks = 0;
     while (!m_queue.empty()) {
-      if (m_stream->getOutputSize() >= g_maxQueuedOutputBytes || chunks++ >= 16) {
+      if (m_stream->getOutputSize() >= backlog || chunks++ >= (interactive ? 3u : 16u)) {
         schedule();
         return;
       }
@@ -114,7 +117,7 @@ void StreamChunker::pump()
       }
 
       if (pending.sent < pending.data.size()) {
-        const size_t n = std::min(g_chunkSize, pending.data.size() - pending.sent);
+        const size_t n = std::min(chunkSize, pending.data.size() - pending.sent);
         writeChunk(m_stream, pending.id, pending.sequence, ChunkType::DataChunk, pending.data.substr(pending.sent, n));
         pending.sent += n;
         continue;

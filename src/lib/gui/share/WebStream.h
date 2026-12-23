@@ -30,6 +30,14 @@ public:
   {
     return m_live.size();
   }
+  int readyViewers() const
+  {
+    int ready = 0;
+    for (auto it = m_live.cbegin(); it != m_live.cend(); ++it)
+      if (it.key()->bytesToWrite() <= 65536)
+        ++ready;
+    return ready;
+  }
   void ban(quint64 id);
   void mute(quint64 id);
   qint64 elapsedMs() const { return m_clock.elapsed(); }

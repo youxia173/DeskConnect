@@ -10,6 +10,7 @@
 #include "io/StreamBuffer.h"
 #include "io/StreamFilter.h"
 
+#include <array>
 #include <mutex>
 
 class IEventQueue;
@@ -29,6 +30,9 @@ public:
   uint32_t read(void *buffer, uint32_t n) override;
   void write(const void *buffer, uint32_t n) override;
   void shutdownInput() override;
+  void flush() override;
+  void shutdownOutput() override;
+  uint32_t getOutputSize() const override;
   bool isReady() const override;
   uint32_t getSize() const override;
 
@@ -37,6 +41,10 @@ protected:
   void filterEvent(const Event &) override;
 
 private:
+  void writePacket(const void *buffer, uint32_t count);
+  void drainMotion();
+  std::array<uint8_t, 8> m_motion{};
+  bool m_pending = false;
   bool isReadyNoLock() const;
   bool readPacketSize();
   bool readMore();

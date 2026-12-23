@@ -32,6 +32,32 @@ class ScreenShareTests : public QObject
 {
   Q_OBJECT
 private Q_SLOTS:
+  void framePacing()
+  {
+    QCOMPARE(ShareQuality::nextCaptureMs(1024, 10), 24);
+    QCOMPARE(ShareQuality::nextCaptureMs(1024, 45), 1);
+    QCOMPARE(ShareQuality::nextCaptureMs(1024 * 1024, 40), 60);
+    QCOMPARE(ShareQuality::nextCaptureMs(1024 * 1024, 40, 2), 60);
+    QCOMPARE(ShareQuality::nextCaptureMs(1024 * 1024, 40, 8), 293);
+    ScreenPanel panel(nullptr);
+    panel.m_ready = panel.m_serving = panel.m_ack = true;
+    panel.m_ackClock.start();
+    panel.m_nextFrame = "queued";
+    panel.m_queuedClock.start();
+    panel.receive('A', {});
+    QVERIFY(panel.m_ack);
+    QVERIFY(panel.m_nextFrame.isEmpty());
+    QVERIFY(panel.m_timer.isActive());
+    panel.m_nextFrame = "expired";
+    panel.m_queuedClock.start();
+    QTest::qSleep(95);
+    panel.receive('A', {});
+    QVERIFY(!panel.m_ack);
+    QVERIFY(panel.m_nextFrame.isEmpty());
+    panel.finish("test");
+    QVERIFY(!panel.m_timer.isActive());
+  }
+
   void webDialog()
   {
     if (qApp->platformName() != "offscreen")

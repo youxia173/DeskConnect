@@ -25,6 +25,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QtEndian>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -116,6 +117,68 @@ private Q_SLOTS:
     Settings::setStateFile(m_temp.filePath("state.ini"));
     Settings::setValue(Settings::FileTransfer::ReceiveDir, m_temp.path());
     m_log.setFilter(LogLevel::Level::Error);
+  }
+
+  void perPeerMotionAndBarriers()
+  {
+    struct Peer : ContinuousStream
+    {
+      QByteArray wire;
+      int calls = 0;
+      void write(const void *p, uint32_t n) override
+      {
+        ++calls;
+        wire.append(static_cast<const char *>(p), n);
+      }
+      uint32_t getOutputSize() const override { return static_cast<uint32_t>(wire.size()); }
+    } slow, fast;
+    EventQueue events;
+    PacketStreamFilter a(&events, &slow, false), b(&events, &fast, false);
+    auto move = [](PacketStreamFilter &peer, const char *op, int x, int y) {
+      char data[8];
+      memcpy(data, op, 4);
+      qToBigEndian<qint16>(x, data + 4);
+      qToBigEndian<qint16>(y, data + 6);
+      peer.write(data, sizeof(data));
+    };
+    move(a, "DMMV", 1, 2);
+    QCOMPARE(slow.calls, 1);
+    QVERIFY(a.interactive());
+    QVERIFY(!b.interactive());
+    for (int i = 0; i < 8000; ++i)
+      move(a, "DMMV", i, -i);
+    QCOMPARE(slow.calls, 1);
+    QCOMPARE(a.getOutputSize(), 24u);
+    move(b, "DMMV", 8, 9);
+    QCOMPARE(fast.calls, 1);
+    QCOMPARE(fast.wire.toHex(), QByteArray("00000008444d4d5600080009"));
+    a.write("DMDN\1", 5);
+    QCOMPARE(slow.calls, 3);
+    QCOMPARE(qFromBigEndian<qint16>(slow.wire.constData() + 20), 7999);
+    QCOMPARE(qFromBigEndian<qint16>(slow.wire.constData() + 22), -7999);
+    QVERIFY(slow.wire.endsWith("DMDN\1"));
+    move(a, "DMRM", 32000, -32000);
+    move(a, "DMRM", 700, -700);
+    move(a, "DMRM", 100, -100);
+    QCOMPARE(slow.calls, 4);
+    QCOMPARE(qFromBigEndian<qint16>(slow.wire.constData() + slow.wire.size() - 4), 32700);
+    move(a, "DMMV", 42, 10);
+    QCOMPARE(slow.calls, 5);
+    QVERIFY(slow.wire.endsWith(QByteArray::fromHex("444d524d0064ff9c")));
+    slow.wire.clear();
+    events.dispatchEvent(Event(EventTypes::StreamOutputFlushed, slow.getEventTarget()));
+    QCOMPARE(slow.wire.toHex(), QByteArray("00000008444d4d56002a000a"));
+    move(a, "DMMV", 77, 88);
+    a.write("DKUP", 4);
+    move(a, "DMMV", 99, 111);
+    a.write("COUT", 4);
+    QVERIFY(slow.wire.endsWith(QByteArray::fromHex(
+        "00000008444d4d56004d005800000004444b555000000008444d4d560063006f00000004434f5554")));
+    move(a, "DMRM", 1, 2);
+    a.close();
+    slow.wire.clear();
+    events.dispatchEvent(Event(EventTypes::StreamOutputFlushed, slow.getEventTarget()));
+    QVERIFY(slow.wire.isEmpty());
   }
 
   void continuousBufferReclaimsConsumedMemory()

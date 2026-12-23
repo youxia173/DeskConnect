@@ -47,6 +47,9 @@ private:
   void finish(const QString &reason);
   void receive(char type, const QByteArray &data);
   void capture();
+  void sendFrame(const QByteArray &bytes);
+  QByteArray m_nextFrame;
+  QElapsedTimer m_ackClock, m_queuedClock;
   void sendInput(char type, int a, int b);
   void releaseRemoteInput();
   void updateAccess();

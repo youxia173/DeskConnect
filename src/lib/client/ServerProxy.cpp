@@ -68,8 +68,10 @@ ServerProxy::~ServerProxy()
 {
   m_entered = false;
   updateGameProbe();
-  m_clipboardFiles.reset();
-  m_client->getScreen()->getPlatformScreen()->clearDelayedFilePaste();
+  if (m_clipboardFiles) {
+    m_clipboardFiles.reset();
+    m_client->getScreen()->getPlatformScreen()->clearDelayedFilePaste();
+  }
   const bool recvActive = m_fileReceive.isActive();
   const bool sendActive = m_fileSend.isActive();
   m_fileSend.cancel(false);
@@ -115,6 +117,13 @@ void ServerProxy::handleData()
       requestDisconnect("incomplete message from server");
       return;
     }
+
+    if (!memcmp(code, "DM", 2) || !memcmp(code, "DK", 2))
+      m_stream->noteInteractiveInput();
+    // Never defer motion past another command or a change of coordinate mode.
+    if ((m_compressMouse && memcmp(code, kMsgDMouseMove, 4)) ||
+        (m_compressMouseRelative && memcmp(code, kMsgDMouseRelMove, 4)))
+      flushCompressedMouse();
 
     // parse message
     LOG_VERBOSE("msg from server: %c%c%c%c", code[0], code[1], code[2], code[3]);

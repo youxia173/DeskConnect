@@ -463,16 +463,19 @@ void FileSendSession::pump()
   try {
     const uint64_t limitBps = effectiveLimitBytesPerSec();
     Stopwatch turn;
+    const bool interactive = m_stream->interactive();
+    const uint32_t backlog = interactive ? 32 * 1024 : kMaxQueuedOutputBytes;
+    const uint64_t chunkSize = interactive ? 16 * 1024 : kFileChunkSize;
     int chunksSent = 0;
     m_waitingForDrain = false;
 
     while (m_active && m_stream != nullptr) {
-      if (m_stream->getOutputSize() >= kMaxQueuedOutputBytes) {
+      if (m_stream->getOutputSize() >= backlog) {
         m_waitingForDrain = true;
         break;
       }
       if (limitBps == 0) {
-        if (chunksSent >= kFullSpeedMaxChunksPerPump || turn.getTime() >= kFullSpeedTurnBudgetSec) {
+        if (chunksSent >= (interactive ? 2 : kFullSpeedMaxChunksPerPump) || turn.getTime() >= kFullSpeedTurnBudgetSec) {
           break;
         }
       } else if (chunksSent >= 1) {
@@ -502,7 +505,7 @@ void FileSendSession::pump()
       }
 
       const qint64 toRead = static_cast<qint64>(std::min<uint64_t>(
-          static_cast<uint64_t>(kFileChunkSize), offer.size - m_sent
+          chunkSize, offer.size - m_sent
       ));
       const QByteArray data = m_file.read(toRead);
       if (data.isEmpty() && m_sent < offer.size) {

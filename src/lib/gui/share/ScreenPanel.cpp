@@ -225,7 +225,8 @@ ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
     m_ready = true;
     qInfo("Screen sharing: viewer authenticated, control permission=%d", int(m_control));
     updateAccess();
-    m_timer.start(100);
+    m_timer.setTimerType(Qt::PreciseTimer);
+    m_timer.setSingleShot(true);
     capture();
   });
   connect(&m_timer, &QTimer::timeout, this, &ScreenPanel::capture);
@@ -432,6 +433,7 @@ void ScreenPanel::finish(const QString &reason)
     trace("end");
   ++m_generation;
   m_timer.stop();
+  m_nextFrame.clear();
   m_link.stop();
 #ifdef Q_OS_WIN
   m_captionHit = 0;
@@ -517,9 +519,16 @@ QImage ScreenPanel::decode(QByteArray data)
   return reader.read();
 }
 
+void ScreenPanel::sendFrame(const QByteArray &bytes)
+{
+  m_ack = true;
+  m_ackClock.start();
+  m_link.send('F', bytes);
+}
+
 void ScreenPanel::capture()
 {
-  if (!m_ready || !m_serving || m_busy || m_ack)
+  if (!m_ready || !m_serving || m_busy || !m_nextFrame.isEmpty())
     return;
   if (!m_screen || m_screen != QApplication::primaryScreen()) {
     finish(tr("显示器已断开"));
@@ -535,8 +544,10 @@ void ScreenPanel::capture()
 #ifdef DC_SHARE_PORTAL
     if (m_portal) {
       image = m_portal->frame();
-      if (image.isNull())
+      if (image.isNull()) {
+        m_timer.start(34);
         return;
+      }
     } else
 #endif
     {
@@ -570,11 +581,15 @@ void ScreenPanel::capture()
       finish(tr("无法采集或编码桌面画面"));
       return;
     }
-    // At most one in-flight frame, with headroom for the input connection.
-    m_timer.setInterval(qBound(100, int(bytes.size() / 4096), 2000));
-    m_phase.start();
-    m_ack = true;
-    m_link.send('F', bytes);
+    // Encode in parallel with the previous frame's network/decode phase.
+    // Older viewers can only decode one frame at a time.
+    m_timer.start(ShareQuality::nextCaptureMs(bytes.size(), m_phase.elapsed()));
+    if (m_ack) {
+      m_nextFrame = bytes;
+      m_queuedClock.start();
+    } else {
+      sendFrame(bytes);
+    }
   });
 #ifdef Q_OS_WIN
   if (nativeDesktop) {
@@ -659,9 +674,18 @@ void ScreenPanel::receive(char type, const QByteArray &data)
 {
   if (m_serving && m_ready) {
     if (type == 'A' && data.isEmpty() && m_ack) {
-      m_maxAck = qMax(m_maxAck, m_phase.elapsed());
+      m_maxAck = qMax(m_maxAck, m_ackClock.elapsed());
       ++m_frames;
       m_ack = false;
+      if (!m_nextFrame.isEmpty()) {
+        QByteArray next;
+        next.swap(m_nextFrame);
+        if (!m_timer.isActive())
+          m_timer.start(1);
+        // After a stall grab a fresh desktop instead of showing an old action.
+        if (m_queuedClock.elapsed() <= 80)
+          sendFrame(next);
+      }
       return;
     }
     if (data.size() == 8 && (QByteArray("MKBWR").contains(type) ||

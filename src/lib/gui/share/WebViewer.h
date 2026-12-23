@@ -108,7 +108,12 @@ async function render(token){
     ctx.drawImage(bitmap,0,0);
     token.drawn=performance.now();token.capture=stamp;
     if(!token.firstFrame){token.firstFrame=true;updateLatency(token)}
-    $('state').textContent=bitmap.width+' × '+bitmap.height;
+    if(!token.fpsStart){token.fpsStart=token.drawn;token.frames=0}
+    else token.frames++;
+    if(token.drawn-token.fpsStart>=1000){
+     token.fps=Math.round(token.frames*1000/(token.drawn-token.fpsStart));token.frames=0;token.fpsStart=token.drawn;
+    }
+    $('state').textContent=bitmap.width+' × '+bitmap.height+(token.fps?' · '+token.fps+' FPS':'');
    }finally{if(bitmap&&bitmap.close)bitmap.close();if(url)URL.revokeObjectURL(url)}
   }
  }catch(e){if(controller===token)end('画面解码失败')}finally{drawing=false}

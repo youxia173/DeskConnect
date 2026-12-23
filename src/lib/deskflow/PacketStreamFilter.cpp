@@ -10,6 +10,8 @@
 #include "deskflow/ProtocolTypes.h"
 
 #include <cstring>
+#include <QtEndian>
+#include <limits>
 
 //
 // PacketStreamFilter
@@ -27,6 +29,7 @@ void PacketStreamFilter::close()
   std::scoped_lock lock{m_mutex};
   m_size = 0;
   m_buffer.pop(m_buffer.getSize());
+  m_pending = false;
   StreamFilter::close();
 }
 
@@ -68,6 +71,75 @@ uint32_t PacketStreamFilter::read(void *buffer, uint32_t n)
 
 void PacketStreamFilter::write(const void *buffer, uint32_t count)
 {
+  // Only coalesce consecutive motion when the previous write is still queued.
+  // The first event on an idle link is sent immediately. All other packets
+  // (especially buttons, keys and screen changes) are ordering barriers.
+  const bool absolute = count == 8 && !memcmp(buffer, kMsgDMouseMove, 4);
+  const bool relative = count == 8 && !memcmp(buffer, kMsgDMouseRelMove, 4);
+  if (count >= 4 && (!memcmp(buffer, "DM", 2) || !memcmp(buffer, "DK", 2)))
+    noteInteractiveInput();
+
+  if ((absolute || relative) && getStream()->getOutputSize() != 0) {
+    const auto *data = static_cast<const uint8_t *>(buffer);
+    if (m_pending && memcmp(m_motion.data(), data, 4))
+      drainMotion();
+    if (m_pending && relative) {
+      const int dx = qFromBigEndian<qint16>(data + 4) + qFromBigEndian<qint16>(m_motion.data() + 4);
+      const int dy = qFromBigEndian<qint16>(data + 6) + qFromBigEndian<qint16>(m_motion.data() + 6);
+      constexpr auto fits = [](int n) {
+        return n >= std::numeric_limits<qint16>::min() && n <= std::numeric_limits<qint16>::max();
+      };
+      if (fits(dx) && fits(dy)) {
+        qToBigEndian<qint16>(dx, m_motion.data() + 4);
+        qToBigEndian<qint16>(dy, m_motion.data() + 6);
+        return;
+      }
+      drainMotion();
+    }
+    memcpy(m_motion.data(), data, m_motion.size());
+    m_pending = true;
+    return;
+  }
+  drainMotion();
+  writePacket(buffer, count);
+}
+
+void PacketStreamFilter::drainMotion()
+{
+  if (m_pending) {
+    m_pending = false;
+    writePacket(m_motion.data(), 8);
+  }
+}
+
+void PacketStreamFilter::flush()
+{
+  drainMotion();
+  StreamFilter::flush();
+}
+
+void PacketStreamFilter::shutdownOutput()
+{
+  drainMotion();
+  StreamFilter::shutdownOutput();
+}
+
+uint32_t PacketStreamFilter::getOutputSize() const
+{
+  return StreamFilter::getOutputSize() + (m_pending ? 12u : 0u);
+}
+
+void PacketStreamFilter::writePacket(const void *buffer, uint32_t count)
+{
+  // Submit small input packets in one socket write, including the length.
+  if (count <= 128) {
+    uint8_t packet[132];
+    qToBigEndian<quint32>(count, packet);
+    if (count)
+      memcpy(packet + 4, buffer, count);
+    getStream()->write(packet, count + 4);
+    return;
+  }
   // write the length of the payload
   uint8_t length[4];
   length[0] = (uint8_t)((count >> 24) & 0xff);
@@ -163,6 +235,10 @@ bool PacketStreamFilter::readMore()
 
 void PacketStreamFilter::filterEvent(const Event &event)
 {
+  if (event.getType() == EventTypes::StreamOutputFlushed && m_pending) {
+    drainMotion();
+    return;
+  }
   if (event.getType() == EventTypes::StreamInputReady) {
     std::scoped_lock lock{m_mutex};
     if (!readMore()) {

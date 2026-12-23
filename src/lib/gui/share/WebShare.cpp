@@ -432,7 +432,8 @@ void WebShare::listen()
   m_banner->show();
   setWindowTitle(tr("DeskConnect · 网页共享中（关闭此窗口后继续共享）"));
   m_pin->deselect();
-  m_timer.start(120);
+  m_timer.setTimerType(Qt::PreciseTimer);
+  m_timer.start(100);
   status();
 }
 
@@ -561,15 +562,22 @@ void WebShare::viewers()
 
 void WebShare::capture()
 {
-  if (!m_server.count() || m_busy)
+  if (m_busy)
     return;
+  if (!m_server.readyViewers()) {
+    m_timer.start(m_server.count() ? 34 : 100);
+    return;
+  }
+  m_timer.stop();
   const auto capturedAt = m_server.elapsedMs();
   QImage image;
 #ifdef DC_SHARE_PORTAL
   if (m_portal) {
     image = m_portal->frame();
-    if (image.isNull())
+    if (image.isNull()) {
+      m_timer.start(34);
       return;
+    }
   } else
 #endif
       if (m_screen) {
@@ -600,7 +608,8 @@ void WebShare::capture()
       stop(tr("无法采集所选内容，窗口可能已关闭、最小化或不支持捕获。"));
       return;
     }
-    m_timer.setInterval(qBound(100, int(data.size() * m_server.count() / 4096), 1000));
+    m_timer.start(ShareQuality::nextCaptureMs(data.size(), m_server.elapsedMs() - capturedAt,
+                                              m_server.readyViewers()));
     m_server.broadcast('F', data, capturedAt);
   });
   job->setFuture(QtConcurrent::run([image, window = m_window, quality = ShareQuality::selected(m_quality)] {

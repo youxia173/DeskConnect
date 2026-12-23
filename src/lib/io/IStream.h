@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 
 class IEventQueue;
@@ -115,7 +116,21 @@ public:
     return 0;
   }
 
+  // Per-peer hint shared by the input path and both bulk senders on the event loop.
+  void noteInteractiveInput()
+  {
+    m_interactiveUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
+  }
+
+  bool interactive() const
+  {
+    return std::chrono::steady_clock::now() < m_interactiveUntil;
+  }
+
   //@}
+
+private:
+  std::chrono::steady_clock::time_point m_interactiveUntil{};
 };
 
 } // namespace deskflow
