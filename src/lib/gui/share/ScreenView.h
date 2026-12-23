@@ -16,7 +16,8 @@ public:
   ~ScreenView() override;
   void configureGame(const QKeySequence &shortcut, bool supported, gameMouse::Mode mode = gameMouse::Mode::Smart);
   void reportCapture(bool captured);
-  void display(const QImage &image, const QString &format = {});
+  void enableLatency(bool available);
+  void display(const QImage &image, const QString &format = {}, qint64 capturedAt = -1);
   bool hasFrame() const
   {
     return !m_image.isNull();
@@ -64,6 +65,12 @@ private:
   bool m_registered = false;
   bool m_rawMouse = false;
 #endif
+  void updateLatency();
+  class QLabel *m_latency;
+  QTimer m_latencyTimer;
+  QElapsedTimer m_lastDraw;
+  bool m_newFrame = false;
+  qint64 m_pendingCapture = -1, m_latencyMs = -1;
   QString m_title;
   QElapsedTimer m_rate;
   int m_drawn = 0;

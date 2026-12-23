@@ -9,9 +9,13 @@
 #include <QSslKey>
 #include <QtEndian>
 #include <utility>
+#include <algorithm>
+#include <chrono>
 
 namespace {
 constexpr int maxFrame = ShareQuality::maxBytes + 1;
+const QByteArray timedVideoProtocol("deskconnect-screen/6");
+const QByteArray timedJpegProtocol("deskconnect-screen/6-jpeg");
 const QByteArray videoProtocol("deskconnect-screen/5");
 const QByteArray captureProtocol("deskconnect-screen/4");
 const QByteArray relativeProtocol("deskconnect-screen/3");
@@ -20,7 +24,10 @@ const QByteArray highResolutionProtocol("deskconnect-screen/2");
 
 bool ScreenLink::supportsVideo() const
 {
-  return m_authenticated && m_socket && m_socket->sslConfiguration().nextNegotiatedProtocol() == videoProtocol;
+  if (!m_authenticated || !m_socket)
+    return false;
+  const auto protocol = m_socket->sslConfiguration().nextNegotiatedProtocol();
+  return protocol == timedVideoProtocol || protocol == videoProtocol;
 }
 
 bool ScreenLink::supportsHighResolution() const
@@ -37,7 +44,7 @@ bool ScreenLink::supportsRelativeMouse() const
 
 bool ScreenLink::supportsGameCapture() const
 {
-  return supportsVideo() || (m_authenticated && m_socket &&
+  return supportsTiming() || supportsVideo() || (m_authenticated && m_socket &&
       m_socket->sslConfiguration().nextNegotiatedProtocol() == captureProtocol);
 }
 
@@ -64,8 +71,14 @@ bool ScreenLink::start(const QJsonObject &route, const QString &pem, bool share)
   // Legacy viewers require the exact View/1 hello and reject unknown messages.
   // Negotiate the larger JPEG bounds without changing that wire format.
   QList<QByteArray> protocols{captureProtocol, relativeProtocol, highResolutionProtocol};
-  if (VideoCodec::available() && !qEnvironmentVariableIsSet("DC_SHARE_JPEG"))
+  const bool timing = !qEnvironmentVariableIsSet("DC_SHARE_NO_TIMING");
+  if (timing)
+    protocols.prepend(timedJpegProtocol);
+  if (VideoCodec::available() && !qEnvironmentVariableIsSet("DC_SHARE_JPEG")) {
     protocols.prepend(videoProtocol);
+    if (timing)
+      protocols.prepend(timedVideoProtocol);
+  }
   m_tls.setAllowedNextProtocols(protocols);
   m_tls.setLocalCertificate(certs.first());
   m_tls.setPrivateKey(key);
@@ -148,9 +161,16 @@ void ScreenLink::attach(QSslSocket *s)
       return;
     }
     m_authenticated = true;
+    const auto protocol = s->sslConfiguration().nextNegotiatedProtocol();
+    m_timed = protocol == timedVideoProtocol || protocol == timedJpegProtocol;
     s->setSocketOption(QAbstractSocket::LowDelayOption, 1);
-    if (!m_share)
+    if (!m_share) {
       send('H', "DeskConnect/View/1");
+      if (m_timed) {
+        connect(&m_probe, &QTimer::timeout, this, &ScreenLink::probeClock, Qt::UniqueConnection);
+        probeClock();
+      }
+    }
     read();
   });
   connect(s, &QSslSocket::readyRead, this, &ScreenLink::read);
@@ -170,7 +190,7 @@ void ScreenLink::read()
     if (header.size() != 4)
       return;
     const auto size = qFromBigEndian<quint32>(header.constData());
-    if (!size || size > (m_share ? 64u : unsigned(maxFrame))) {
+    if (!size || size > (m_share ? 64u : unsigned(maxFrame + (m_timed ? 8 : 0)))) {
       fail(tr("屏幕数据长度无效"));
       return;
     }
@@ -181,6 +201,11 @@ void ScreenLink::read()
     if (message.size() != size) {
       fail(tr("屏幕数据不完整"));
       return;
+    }
+    // Clock traffic must never keep an otherwise stalled session alive.
+    if (m_timed && (m_hello || !m_share) && (message.at(0) == 'Q' || message.at(0) == 'Z')) {
+      receiveClock(message.at(0), message.mid(1));
+      continue;
     }
     m_timeout.start(15000);
     if (!m_share && message.at(0) == 'N')
@@ -197,13 +222,89 @@ void ScreenLink::read()
         Q_EMIT ready();
     } else {
       const auto payload = message.mid(1);
-      if (!supportsVideo() || !videoControl(message.at(0), payload))
-        Q_EMIT packet(message.at(0), payload);
+      const char type = message.at(0);
+      if (!m_share && (type == 'F' || type == 'N'))
+        receiveFrame(type, payload);
+      else if (!supportsVideo() || !videoControl(type, payload))
+        Q_EMIT packet(type, payload);
     }
   }
 }
 
-void ScreenLink::send(char type, const QByteArray &data)
+qint64 ScreenLink::nowMs()
+{
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+void ScreenLink::probeClock()
+{
+  if (!m_timed || m_share)
+    return;
+  QByteArray query(8, 0);
+  m_probeSent = nowMs();
+  qToBigEndian(m_probeSent, query.data());
+  // Keep an outstanding probe long enough for a slow link to respond.
+  m_probe.start(3000);
+  send('Q', query);
+}
+
+void ScreenLink::receiveClock(char type, const QByteArray &data)
+{
+  const auto now = nowMs();
+  if (m_share && type == 'Q' && data.size() == 8) {
+    QByteArray reply = data;
+    reply.resize(16);
+    qToBigEndian(now, reply.data() + 8);
+    send('Z', reply);
+  } else if (!m_share && type == 'Z' && data.size() == 16 && m_probeSent >= 0 &&
+             qFromBigEndian<qint64>(data.constData()) == m_probeSent) {
+    const auto remote = qFromBigEndian<qint64>(data.constData() + 8);
+    const auto rtt = now - std::exchange(m_probeSent, qint64(-1));
+    if (rtt < 0 || rtt > 2000 || remote < 0)
+      return;
+    // Map the remote monotonic clock to our own, favoring the least queued probe.
+    m_samples.append(Sample{now, rtt, now - rtt / 2 - remote});
+    if (m_samples.size() < 3)
+      m_probe.start(400);
+    while (m_samples.size() > 5)
+      m_samples.removeFirst();
+  }
+}
+
+QByteArray ScreenLink::stamp(const QByteArray &frame, qint64 capturedAt) const
+{
+  if (!m_timed)
+    return frame;
+  QByteArray payload(8, 0);
+  qToBigEndian(capturedAt < 0 ? nowMs() : capturedAt, payload.data());
+  payload += frame;
+  return payload;
+}
+
+void ScreenLink::receiveFrame(char type, const QByteArray &frame)
+{
+  m_localCapture = -1;
+  if (!m_timed)
+    return Q_EMIT packet(type, frame);
+  if (frame.size() <= 8)
+    return fail(tr("画面时间戳无效"));
+  const auto now = nowMs();
+  while (!m_samples.isEmpty() && now - m_samples.first().at > 12000)
+    m_samples.removeFirst();
+  if (!m_samples.isEmpty()) {
+    const auto best = std::min_element(m_samples.cbegin(), m_samples.cend(),
+        [](const Sample &a, const Sample &b) { return a.rtt < b.rtt; });
+    const auto captured = qFromBigEndian<qint64>(frame.constData());
+    qint64 local;
+    if (captured >= 0 && !qAddOverflow(captured, best->offset, &local) && local >= 0 &&
+        local <= now + 10 && now - local <= 15000)
+      m_localCapture = qMin(now, local);
+  }
+  Q_EMIT packet(type, frame.mid(8));
+}
+
+void ScreenLink::send(char type, const QByteArray &data, qint64 capturedAt)
 {
   if (!m_authenticated || !m_socket)
     return;
@@ -213,8 +314,11 @@ void ScreenLink::send(char type, const QByteArray &data)
     fail(tr("屏幕连接拥塞，已停止"));
     return;
   }
-  QByteArray header(5, type);
-  qToBigEndian<quint32>(quint32(data.size() + 1), header.data());
+  const bool timedFrame = m_timed && m_share && (type == 'F' || type == 'N');
+  QByteArray header(timedFrame ? 13 : 5, type);
+  qToBigEndian<quint32>(quint32(data.size() + header.size() - 4), header.data());
+  if (timedFrame)
+    qToBigEndian(capturedAt < 0 ? nowMs() : capturedAt, header.data() + 5);
   const auto message = header + data;
   if (m_socket->write(message) != message.size())
     fail(tr("屏幕发送失败"));
@@ -223,6 +327,10 @@ void ScreenLink::send(char type, const QByteArray &data)
 void ScreenLink::stop()
 {
   m_timeout.stop();
+  m_probe.stop();
+  m_timed = false;
+  m_samples.clear();
+  m_localCapture = m_probeSent = -1;
   close();
   for (auto *peer : std::exchange(m_peers, QSet<ScreenLink *>{})) {
     peer->disconnect(this);
@@ -375,12 +483,13 @@ bool ScreenLink::videoControl(char type, const QByteArray &data)
   return false;
 }
 
-void ScreenLink::sendVideo(const QByteArray &frame)
+void ScreenLink::sendVideo(const QByteArray &bytes, qint64 capturedAt)
 {
-  if (!m_udpReady || frame.size() > VideoDatagrams::maxSize) {
-    send('N', frame);
+  if (!m_udpReady || bytes.size() > VideoDatagrams::maxSize - (m_timed ? 8 : 0)) {
+    send('N', bytes, capturedAt);
     return;
   }
+  const auto frame = stamp(bytes, capturedAt);
   m_retryFrame = frame;
   const auto packets = VideoDatagrams::split(m_key, ++m_sequence, frame);
   if (packets.isEmpty()) {
@@ -415,7 +524,7 @@ void ScreenLink::deliver(quint64 id, const QByteArray &bytes)
   m_assembly.reset();
   m_sequence = id;
   m_timeout.start(15000);
-  Q_EMIT packet('N', bytes);
+  receiveFrame('N', bytes);
 }
 
 void ScreenLink::readDatagrams()

@@ -50,15 +50,17 @@ private:
   void finish(const QString &reason);
   void receive(char type, const QByteArray &data);
   void capture();
-  void sendFrame(const QByteArray &bytes);
+  void sendFrame(const QByteArray &bytes, qint64 capturedAt);
   struct ViewerState
   {
     bool waiting = false, video = false, needsKey = true;
     QByteArray pending;
+    qint64 pendingAt = -1;
   };
   struct Images
   {
     QByteArray h264, jpeg, legacy;
+    qint64 capturedAt = -1;
     bool key = false;
   };
   void joinViewer(ScreenLink *peer);
@@ -70,6 +72,7 @@ private:
   std::shared_ptr<VideoCodec> m_codec;
   bool groupSelected() const;
   QByteArray m_nextFrame;
+  qint64 m_nextCapture = -1;
   QElapsedTimer m_ackClock, m_queuedClock;
   void sendInput(char type, int a, int b);
   void releaseRemoteInput();

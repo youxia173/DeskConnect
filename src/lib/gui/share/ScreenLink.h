@@ -16,11 +16,14 @@ public:
   using QTcpServer::QTcpServer;
   bool start(const QJsonObject &route, const QString &pem, bool share);
   void stop();
-  void send(char type, const QByteArray &data = {});
+  void send(char type, const QByteArray &data = {}, qint64 capturedAt = -1);
   bool supportsVideo() const;
   bool usingUdp() const { return m_udpReady; }
   bool lastVideoUdp() const { return m_lastVideoUdp; }
-  void sendVideo(const QByteArray &frame);
+  bool supportsTiming() const { return m_timed; }
+  static qint64 nowMs();
+  qint64 localCaptureMs() const { return m_localCapture; }
+  void sendVideo(const QByteArray &frame, qint64 capturedAt = -1);
   void allowAudience(const QJsonObject &routes);
   void pruneAudience(const QJsonObject &routes);
   bool supportsHighResolution() const;
@@ -45,6 +48,15 @@ private:
   void read();
   void acceptViewer(QSslSocket *s);
   void offerVideo();
+  void probeClock();
+  void receiveClock(char type, const QByteArray &data);
+  void receiveFrame(char type, const QByteArray &frame);
+  QByteArray stamp(const QByteArray &frame, qint64 capturedAt) const;
+  struct Sample { qint64 at, rtt, offset; };
+  QList<Sample> m_samples;
+  QTimer m_probe;
+  qint64 m_probeSent = -1, m_localCapture = -1;
+  bool m_timed = false;
   bool videoControl(char type, const QByteArray &data);
   void readDatagrams();
   void repair();

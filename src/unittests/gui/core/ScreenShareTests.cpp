@@ -785,6 +785,37 @@ private Q_SLOTS:
   }
 #endif
 
+  void latencyIndicator()
+  {
+    ScreenView view;
+    auto *label = view.findChild<QLabel *>("screenLatency");
+    QVERIFY(label);
+    QVERIFY(label->text().contains("--"));
+    view.enableLatency(true);
+    view.allowControl(false);
+    view.show();
+    QImage image(100, 100, QImage::Format_RGB32);
+    image.fill(Qt::darkGray);
+    auto sample = [&](int ms, const QString &color) {
+      view.display(image, "H.264 / TLS", ScreenLink::nowMs() - ms);
+      view.repaint();
+      QTRY_COMPARE_WITH_TIMEOUT(label->property("latencyColor").toString(), color, 1200);
+      QVERIFY(label->text().endsWith(" ms"));
+      QVERIFY(label->styleSheet().contains(color));
+    };
+    sample(5, "#65e4a2");
+    sample(72, "#ffd36a");
+    sample(152, "#ff8585");
+    const auto value = label->text();
+    view.repaint();
+    QTest::qWait(360);
+    QCOMPARE(label->text(), value);
+    QTRY_COMPARE_WITH_TIMEOUT(label->text(), QString("等待画面"), 4000);
+    sample(3, "#65e4a2");
+    view.enableLatency(false);
+    QVERIFY(label->text().contains("--"));
+  }
+
   void panelSession_data()
   {
     QTest::addColumn<bool>("control");
@@ -846,6 +877,10 @@ private Q_SLOTS:
       return nullptr;
     };
     QTRY_VERIFY_WITH_TIMEOUT(viewer() && viewer()->hasFrame(), 6000);
+    auto *delay = viewer()->findChild<QLabel *>("screenLatency");
+    QVERIFY(delay && delay->isVisible());
+    QTRY_VERIFY_WITH_TIMEOUT(delay->text().endsWith(" ms"), 2500);
+    QVERIFY(delay->geometry().right() < viewer()->width());
     if (legacyHost) {
       QVERIFY(!receiver.m_link.supportsVideo());
       QVERIFY(viewer()->windowTitle().contains("JPEG"));
@@ -957,6 +992,8 @@ private Q_SLOTS:
     const auto before = current.m_frames;
     QTRY_VERIFY_WITH_TIMEOUT(legacy.m_frames >= 3 && current.m_frames > before, 6000);
     QCOMPARE(sender.m_viewers.size(), 2);
+    QTRY_VERIFY(current.m_view && current.m_view->findChild<QLabel *>("screenLatency")->text().endsWith(" ms"));
+    QTRY_VERIFY(legacy.m_view && legacy.m_view->findChild<QLabel *>("screenLatency")->text().endsWith(" ms"));
     QVERIFY(!legacy.m_video && !legacy.m_link.supportsVideo());
     QVERIFY(!legacy.m_control && !current.m_control && !sender.m_control);
     current.m_link.send('M', QByteArray(8, 0));
@@ -1000,17 +1037,21 @@ private Q_SLOTS:
     QVERIFY(viewer.supportsRelativeMouse());
     QVERIFY(host.supportsHighResolution());
     QVERIFY(viewer.supportsHighResolution());
-    host.send('F', QByteArray(3000000, 'f'));
+    QVERIFY(host.supportsTiming() && viewer.supportsTiming());
+    const auto capture = ScreenLink::nowMs() - 80;
+    host.send('F', QByteArray(3000000, 'f'), capture);
     QTRY_COMPARE(incoming.count(), 1);
     QCOMPARE(incoming.at(0).at(1).toByteArray(), QByteArray(3000000, 'f'));
+    QVERIFY(qAbs(viewer.localCaptureMs() - capture) < 60);
     if (host.supportsVideo()) {
       QTRY_VERIFY(host.usingUdp());
       for (int i = 0; i < 2; ++i) {
         auto data = VideoDatagrams::random(18002);
-        host.sendVideo(data);
+        host.sendVideo(data, capture);
         QTRY_COMPARE(incoming.count(), 2 + i);
         QCOMPARE(incoming.last().at(1).toByteArray(), data);
         QVERIFY(viewer.lastVideoUdp());
+        QVERIFY(qAbs(viewer.localCaptureMs() - capture) < 60);
         // Withhold ACK to trigger a TLS repair. The receiver must not
         // display the same frame twice, even if both copies arrive.
         QTest::qWait(110);
@@ -1028,6 +1069,27 @@ private Q_SLOTS:
     QTRY_VERIFY_WITH_TIMEOUT(!host.active(), 6000);
     QCOMPARE(start.count(), 1);
     viewer.stop();
+    for (bool oldHost : {true, false}) {
+      if (oldHost)
+        qputenv("DC_SHARE_NO_TIMING", "1");
+      const bool listening = host.start(b, local, true);
+      if (oldHost)
+        qunsetenv("DC_SHARE_NO_TIMING");
+      else
+        qputenv("DC_SHARE_NO_TIMING", "1");
+      const bool connecting = viewer.start(a, other, false);
+      qunsetenv("DC_SHARE_NO_TIMING");
+      QVERIFY(listening && connecting);
+      QTRY_VERIFY(host.supportsHighResolution() && viewer.supportsHighResolution());
+      QVERIFY(!host.supportsTiming() && !viewer.supportsTiming());
+      QCOMPARE(viewer.localCaptureMs(), qint64(-1));
+      incoming.clear();
+      host.send('F', "legacy", capture);
+      QTRY_COMPARE(incoming.count(), 1);
+      QCOMPARE(incoming.first().at(1).toByteArray(), QByteArray("legacy"));
+      viewer.stop();
+      QTRY_VERIFY(!host.active());
+    }
   }
 };
 QTEST_MAIN(ScreenShareTests)

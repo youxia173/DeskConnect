@@ -593,14 +593,14 @@ QImage ScreenPanel::decode(QByteArray data)
   return reader.read();
 }
 
-void ScreenPanel::sendFrame(const QByteArray &bytes)
+void ScreenPanel::sendFrame(const QByteArray &bytes, qint64 capturedAt)
 {
   m_ack = true;
   m_ackClock.start();
   if (bytes.at(0) == 'N')
-    m_link.sendVideo(bytes.mid(1));
+    m_link.sendVideo(bytes.mid(1), capturedAt);
   else
-    m_link.send('F', bytes.mid(1));
+    m_link.send('F', bytes.mid(1), capturedAt);
 }
 
 void ScreenPanel::capture()
@@ -621,6 +621,7 @@ void ScreenPanel::capture()
     return;
   }
   m_phase.start();
+  const auto capturedAt = ScreenLink::nowMs();
   QImage image;
 #ifdef Q_OS_WIN
   const bool nativeDesktop = QApplication::platformName() == "windows";
@@ -705,15 +706,16 @@ void ScreenPanel::capture()
         : QByteArray("N") + images.h264;
     if (m_ack) {
       m_nextFrame = bytes;
+      m_nextCapture = images.capturedAt;
       m_queuedClock.start();
     } else {
-      sendFrame(bytes);
+      sendFrame(bytes, images.capturedAt);
     }
   });
   const bool restart = m_restart && video;
   if (restart)
     m_restart = false;
-  job->setFuture(QtConcurrent::run([image, codec = m_codec, quality = ShareQuality::selected(m_quality),
+  job->setFuture(QtConcurrent::run([image, capturedAt, codec = m_codec, quality = ShareQuality::selected(m_quality),
                                      video, jpeg, legacy, restart
 #ifdef Q_OS_WIN
                                      , nativeDesktop, desktop = m_desktop
@@ -727,6 +729,7 @@ void ScreenPanel::capture()
     }
 #endif
     Images result;
+    result.capturedAt = capturedAt;
     if (video) {
       if (restart)
         codec->restart();
@@ -762,7 +765,7 @@ void ScreenPanel::joinViewer(ScreenLink *peer)
         QByteArray next;
         next.swap(it->pending);
         it->waiting = true;
-        peer->sendVideo(next);
+        peer->sendVideo(next, it->pendingAt);
       }
     }
     // Read-only viewers cannot feed input into the regular control path.
@@ -791,6 +794,7 @@ void ScreenPanel::distribute(const Images &images)
       if (it->video && !images.h264.isEmpty() && (images.key || !it->needsKey)) {
         if (it->pending.isEmpty() || images.key) {
           it->pending = images.h264;
+          it->pendingAt = images.capturedAt;
           it->needsKey = false;
         } else {
           it->pending.clear();
@@ -804,12 +808,12 @@ void ScreenPanel::distribute(const Images &images)
         continue;
       it->needsKey = false;
       it->waiting = true;
-      peer->sendVideo(images.h264);
+      peer->sendVideo(images.h264, images.capturedAt);
     } else {
       const auto &data = peer->supportsHighResolution() ? images.jpeg : images.legacy;
       if (!data.isEmpty()) {
         it->waiting = true;
-        peer->send('F', data);
+        peer->send('F', data, images.capturedAt);
       }
     }
   }
@@ -903,7 +907,7 @@ void ScreenPanel::receive(char type, const QByteArray &data)
           m_timer.start(1);
         // After a stall grab a fresh desktop instead of showing an old action.
         if (m_queuedClock.elapsed() <= 80)
-          sendFrame(next);
+          sendFrame(next, m_nextCapture);
         else if (next.at(0) == 'N')
           m_restart = true;
       }
@@ -948,6 +952,7 @@ void ScreenPanel::receive(char type, const QByteArray &data)
       if (!m_view) {
         m_view = new ScreenView(QKeySequence::fromString(m_releaseKey->currentText(), QKeySequence::PortableText));
         m_view->setObjectName("remoteScreen");
+        m_view->enableLatency(m_link.supportsTiming());
         m_view->configureGame(m_gameEdit->keySequence(), m_link.supportsRelativeMouse(),
                               gameMouse::modeFrom(m_gameMode->currentIndex()));
         m_view->setWindowTitle(tr("DeskConnect · %1").arg(m_devices->currentText()));
@@ -970,7 +975,7 @@ void ScreenPanel::receive(char type, const QByteArray &data)
       m_phase.start();
       m_busy = true;
       auto *job = new QFutureWatcher<QImage>(this);
-      connect(job, &QFutureWatcherBase::finished, this, [this, job, video, generation = m_generation] {
+      connect(job, &QFutureWatcherBase::finished, this, [this, job, video, generation = m_generation, capturedAt = m_link.localCaptureMs()] {
         job->deleteLater();
         if (generation != m_generation || !m_view)
           return;
@@ -989,7 +994,7 @@ void ScreenPanel::receive(char type, const QByteArray &data)
           qInfo("Screen sharing: received first frame, %d x %d", frame.width(), frame.height());
         ++m_frames;
         m_maxWork = qMax(m_maxWork, m_phase.elapsed());
-        m_view->display(frame, video ? (m_link.lastVideoUdp() ? "H.264 / UDP" : "H.264 / TLS") : "JPEG / TLS");
+        m_view->display(frame, video ? (m_link.lastVideoUdp() ? "H.264 / UDP" : "H.264 / TLS") : "JPEG / TLS", capturedAt);
         m_link.send('A');
       });
       job->setFuture(QtConcurrent::run([codec = m_codec, data, video] {

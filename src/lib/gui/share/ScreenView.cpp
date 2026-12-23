@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "ScreenView.h"
+#include "ScreenLink.h"
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QGuiApplication>
@@ -38,6 +39,13 @@ ScreenView::ScreenView(QKeySequence releaseKey)
   m_gameLabel->setObjectName("gameMouseIndicator");
   layout->addWidget(m_gameLabel);
   layout->addStretch();
+  m_latency = new QLabel(m_strip);
+  m_latency->setObjectName("screenLatency");
+  m_latency->setAlignment(Qt::AlignCenter);
+  m_latency->setMinimumWidth(fontMetrics().horizontalAdvance(tr("延迟 999 ms")) + 16);
+  layout->addWidget(m_latency);
+  connect(&m_latencyTimer, &QTimer::timeout, this, &ScreenView::updateLatency);
+  enableLatency(false);
   auto *full = new QPushButton(tr("全屏 · F11"));
   auto *stop = new QPushButton(tr("结束查看"));
   for (auto *button : {full, stop}) {
@@ -224,8 +232,36 @@ void ScreenView::allowControl(bool allowed)
   m_strip->resize(width(), m_strip->sizeHint().height());
 }
 
-void ScreenView::display(const QImage &image, const QString &format)
+void ScreenView::enableLatency(bool available)
 {
+  m_newFrame = false;
+  m_pendingCapture = m_latencyMs = -1;
+  m_lastDraw.invalidate();
+  m_latencyTimer.stop();
+  if (available)
+    m_latencyTimer.start(300);
+  m_latency->setToolTip(available ? tr("从共享端采集到本机绘制的估算延迟。绿色 ≤ 50 ms，黄色 51–100 ms，红色 > 100 ms。")
+                                  : tr("双方都更新后可显示画面延迟"));
+  updateLatency();
+}
+
+void ScreenView::updateLatency()
+{
+  const bool stale = m_lastDraw.isValid() && m_lastDraw.elapsed() > 3000;
+  const auto ms = stale ? -1 : m_latencyMs;
+  const QString color = ms < 0 ? "#c2c9d4" : ms <= 50 ? "#65e4a2" : ms <= 100 ? "#ffd36a" : "#ff8585";
+  if (m_latency->property("latencyColor").toString() != color) {
+    m_latency->setProperty("latencyColor", color);
+    m_latency->setStyleSheet(QStringLiteral("QLabel#screenLatency { background:#171c26; color:%1;"
+                                           "border-radius:4px; padding:2px 6px; font-weight:600; }").arg(color));
+  }
+  m_latency->setText(stale ? tr("等待画面") : ms < 0 ? tr("延迟 --") : tr("延迟 %1 ms").arg(ms));
+}
+
+void ScreenView::display(const QImage &image, const QString &format, qint64 capturedAt)
+{
+  m_newFrame = m_latencyTimer.isActive();
+  m_pendingCapture = capturedAt;
   if (m_image.isNull()) {
     m_title = windowTitle();
     m_rate.start();
@@ -279,6 +315,12 @@ void ScreenView::paintEvent(QPaintEvent *)
   if (!m_image.isNull()) {
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.drawImage(fit(m_image.size(), contentsRect()), m_image);
+    // Repaints caused by a resize or focus change are not new frames.
+    if (m_newFrame) {
+      m_latencyMs = m_pendingCapture < 0 ? -1 : qMax(qint64(0), ScreenLink::nowMs() - m_pendingCapture);
+      m_newFrame = false;
+      m_lastDraw.start();
+    }
   }
 }
 
