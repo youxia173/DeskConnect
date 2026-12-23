@@ -11,6 +11,8 @@ configure_file(Constants.h.in Constants.h @ONLY)
 configure_file(VersionInfo.h.in VersionInfo.h @ONLY)
 
 add_library(common STATIC
+  GameMousePolicy.cpp
+  GameMousePolicy.h
   Action.cpp
   Action.h
   Coordinate.h
@@ -37,6 +39,15 @@ add_library(common STATIC
 )
 
 target_link_libraries(common PUBLIC Qt6::Core)
+if(WIN32)
+  target_link_libraries(common PRIVATE user32)
+elseif(BUILD_X11_SUPPORT AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(X11 QUIET)
+  if(TARGET X11::Xfixes)
+    target_compile_definitions(common PRIVATE DC_GAME_XFIXES)
+    target_link_libraries(common PRIVATE X11::Xfixes X11::X11)
+  endif()
+endif()
 
 target_include_directories(common
   PUBLIC

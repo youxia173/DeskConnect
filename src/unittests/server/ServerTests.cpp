@@ -7,6 +7,48 @@
 
 #include "ServerTests.h"
 #include "common/GameMouseKey.h"
+#include "common/GameMousePolicy.h"
+
+void ServerTests::gameMousePolicy()
+{
+  using namespace gameMouse;
+  Policy p;
+  QVERIFY(!p.begin(modeFrom(0)));
+  QVERIFY(!p.report(false));
+  QVERIFY(p.report(true));
+  QVERIFY(!p.toggle());
+  QVERIFY(!p.report(true)); // heartbeat must not cancel manual exit
+  QVERIFY(!p.report(false));
+  QVERIFY(p.report(true));
+  QVERIFY(!p.report(false));
+  QVERIFY(p.toggle());
+  QVERIFY(p.report(false));
+  QVERIFY(!p.toggle());
+  QVERIFY(p.begin(modeFrom(1)));
+  QVERIFY(p.report(false));
+  QVERIFY(!p.toggle());
+  QVERIFY(!p.report(true));
+  QVERIFY(!p.begin(modeFrom(2)));
+  QVERIFY(!p.report(true));
+  QVERIFY(p.toggle());
+  QVERIFY(p.report(false));
+  QVERIFY(!p.begin(Mode::Smart));
+
+  CaptureProbe probe;
+  QVERIFY(!probe.observe(true));
+  QVERIFY(!probe.observe(false));
+  QVERIFY(!probe.observe(true));
+  QVERIFY(probe.observe(true));
+  QVERIFY(probe.active());
+  for (int i = 0; i < 11; ++i)
+    QVERIFY(!probe.observe(true));
+  QVERIFY(probe.observe(true));
+  QVERIFY(!probe.observe(false));
+  QVERIFY(probe.observe(false));
+  QVERIFY(!probe.active());
+  probe.reset();
+  QVERIFY(!probe.active());
+}
 
 void ServerTests::gameShortcut()
 {

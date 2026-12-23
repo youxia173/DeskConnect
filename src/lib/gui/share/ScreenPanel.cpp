@@ -161,6 +161,17 @@ ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
   layout->addLayout(quality);
   auto *game = new QHBoxLayout;
   game->addWidget(new QLabel(tr("游戏鼠标模式")));
+  m_gameMode = new QComboBox;
+  m_gameMode->setObjectName("gameMouseMode");
+  m_gameMode->addItems({tr("智能自动"), tr("始终开启"), tr("手动切换")});
+  m_gameMode->setCurrentIndex(int(gameMouse::modeFrom(Settings::value(Settings::Gui::GameMouseMode).toInt())));
+  m_gameMode->setToolTip(tr("在控制端选择。智能自动需要双方更新，检测不到捕获时可用右侧快捷键。"));
+  game->addWidget(m_gameMode);
+  connect(m_gameMode, &QComboBox::currentIndexChanged, this, [this](int index) {
+    Settings::setValue(Settings::Gui::GameMouseMode, index);
+    crossGameChanged(false);
+    Q_EMIT gameShortcutChanged();
+  });
   m_gameEdit = new QKeySequenceEdit;
   m_gameEdit->setObjectName("gameMouseKey");
   m_gameEdit->setMaximumSequenceLength(1);
@@ -199,6 +210,11 @@ ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
   connect(m_watch, &QPushButton::clicked, this, [this] { start(false); });
   connect(m_stop, &QPushButton::clicked, this, [this] { finish(tr("已停止")); });
   connect(m_devices, &QComboBox::currentIndexChanged, this, [this] { m_allow->setChecked(false); });
+  m_captureTimer.setInterval(30);
+  connect(&m_captureTimer, &QTimer::timeout, this, [this] {
+    if (m_ready && m_serving && m_control && !m_crossing && m_link.supportsGameCapture() && m_captureProbe.poll())
+      m_link.send('G', QByteArray(1, char(m_captureProbe.active())));
+  });
   connect(&m_link, &ScreenLink::ended, this, &ScreenPanel::finish);
   connect(&m_link, &ScreenLink::packet, this, &ScreenPanel::receive);
   connect(&m_link, &ScreenLink::ready, this, [this] {
@@ -230,9 +246,12 @@ void ScreenPanel::crossGameChanged(bool enabled)
 {
   m_crossGame = enabled;
   m_gameEdit->setDisabled(enabled || m_link.active());
+  m_gameMode->setDisabled(enabled || m_link.active() || m_gameEdit->keySequence().isEmpty());
   m_gameState->setText(enabled ? tr("游戏鼠标已开启 · 再按一次恢复跨屏")
       : m_gameEdit->keySequence().isEmpty() ? tr("已停用，点击左侧录入快捷键")
-      : tr("切到副机或控制远程画面后，按快捷键开关相对移动"));
+      : m_gameMode->currentIndex() == 0 ? tr("自动识别游戏捕获，可用快捷键切换")
+      : m_gameMode->currentIndex() == 1 ? tr("进入副机后锁定，按快捷键恢复跨屏")
+      : tr("按快捷键开关相对移动"));
 }
 
 void ScreenPanel::reset()
@@ -276,6 +295,7 @@ void ScreenPanel::refresh()
   m_quality->setEnabled(idle || m_serving);
   m_releaseKey->setEnabled(idle);
   m_gameEdit->setEnabled(idle && !m_crossGame);
+  m_gameMode->setEnabled(idle && !m_crossGame && !m_gameEdit->keySequence().isEmpty());
   m_share->setEnabled(available);
   m_watch->setEnabled(available);
   m_stop->setVisible(!idle);
@@ -405,6 +425,8 @@ void ScreenPanel::finish(const QString &reason)
 {
   if (m_serving || m_ready || m_link.active())
     qInfo() << "Screen sharing ended:" << reason;
+  m_captureTimer.stop();
+  m_captureProbe.reset();
   m_diagnostics.stop();
   if (m_ready)
     trace("end");
@@ -472,6 +494,12 @@ void ScreenPanel::updateAccess()
       m_banner->adjustSize();
     }
     m_link.send(allow ? 'C' : 'V');
+    if (allow && m_ready && m_link.supportsGameCapture()) {
+      m_captureTimer.start();
+    } else {
+      m_captureTimer.stop();
+      m_captureProbe.reset();
+    }
   } else if (m_view)
     m_view->allowControl(allow);
 }
@@ -675,7 +703,8 @@ void ScreenPanel::receive(char type, const QByteArray &data)
       if (!m_view) {
         m_view = new ScreenView(QKeySequence::fromString(m_releaseKey->currentText(), QKeySequence::PortableText));
         m_view->setObjectName("remoteScreen");
-        m_view->configureGame(m_gameEdit->keySequence(), m_link.supportsRelativeMouse());
+        m_view->configureGame(m_gameEdit->keySequence(), m_link.supportsRelativeMouse(),
+                              gameMouse::modeFrom(m_gameMode->currentIndex()));
         m_view->setWindowTitle(tr("DeskConnect · %1").arg(m_devices->currentText()));
         connect(m_view, &ScreenView::dismissed, this, [this] { finish(tr("已结束查看")); });
         connect(m_view, &ScreenView::input, this, &ScreenPanel::sendInput);
@@ -683,6 +712,12 @@ void ScreenPanel::receive(char type, const QByteArray &data)
         m_view->show();
       }
       updateAccess();
+      return;
+    }
+    if (type == 'G' && m_ready && m_view && m_link.supportsGameCapture() && data.size() == 1 &&
+        (data[0] == 0 || data[0] == 1)) {
+      if (m_control && !m_crossing)
+        m_view->reportCapture(data[0] == 1);
       return;
     }
     if (type == 'F' && m_ready && !m_busy && m_view) {

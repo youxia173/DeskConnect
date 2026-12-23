@@ -66,6 +66,8 @@ ServerProxy::ServerProxy(Client *client, deskflow::IStream *stream, IEventQueue 
 
 ServerProxy::~ServerProxy()
 {
+  m_entered = false;
+  updateGameProbe();
   m_clipboardFiles.reset();
   m_client->getScreen()->getPlatformScreen()->clearDelayedFilePaste();
   const bool recvActive = m_fileReceive.isActive();
@@ -574,6 +576,24 @@ KeyModifierMask ServerProxy::translateModifierMask(KeyModifierMask mask) const
   return newMask;
 }
 
+void ServerProxy::updateGameProbe()
+{
+  if (m_entered && m_gameReports) {
+    if (m_gameTimer)
+      return;
+    m_gameTimer = m_events->newTimer(0.03, nullptr);
+    m_events->addHandler(EventTypes::Timer, m_gameTimer, [this](const auto &) {
+      if (m_entered && m_gameReports && m_gameProbe.poll())
+        ProtocolUtil::writef(m_stream, kMsgDGameCapture, m_seqNum, m_gameProbe.active() ? 1 : 0);
+    });
+  } else if (m_gameTimer) {
+    m_events->removeHandler(EventTypes::Timer, m_gameTimer);
+    m_events->deleteTimer(m_gameTimer);
+    m_gameTimer = nullptr;
+    m_gameProbe.reset();
+  }
+}
+
 void ServerProxy::enter()
 {
   // parse
@@ -599,10 +619,14 @@ void ServerProxy::enter()
   // forward
   ipcSendToClient("inputFocus", QString::fromStdString(m_client->getName()));
   m_client->enter(x, y, seqNum, static_cast<KeyModifierMask>(mask), false);
+  m_entered = true;
+  updateGameProbe();
 }
 
 void ServerProxy::leave()
 {
+  m_entered = false;
+  updateGameProbe();
   // parse
   LOG_VERBOSE("recv leave");
 
@@ -866,6 +890,8 @@ void ServerProxy::resetOptions()
   LOG_VERBOSE("recv reset options");
 
   // forward
+  m_gameReports = false;
+  updateGameProbe();
   m_client->resetOptions();
 
   // reset keep alive
@@ -909,10 +935,14 @@ void ServerProxy::setOptions()
   // forward
   m_client->setOptions(options);
   m_peerBindAddress.clear();
+  m_gameReports = false;
   for (size_t i = 0; i + 1 < options.size(); i += 2) {
+    if (options[i] == kOptionGameCapture && options[i + 1] == 1)
+      m_gameReports = true;
     if (options[i] == kOptionPeerFiles && options[i + 1] == 1 && deskflow::isFileTransferEnabled())
       m_peerBindAddress = SecureSocket::peerRoute(m_stream)["local"].toString();
   }
+  updateGameProbe();
   registerPeerFiles(-1);
   for (size_t i = 0; i + 1 < options.size(); i += 2) {
     if (options[i] == kOptionClipboardFiles && options[i + 1] == 1 && !m_clipboardFiles) {

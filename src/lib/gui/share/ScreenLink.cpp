@@ -10,6 +10,7 @@
 
 namespace {
 constexpr int maxFrame = ShareQuality::maxBytes + 1;
+const QByteArray captureProtocol("deskconnect-screen/4");
 const QByteArray relativeProtocol("deskconnect-screen/3");
 const QByteArray highResolutionProtocol("deskconnect-screen/2");
 } // namespace
@@ -22,7 +23,13 @@ bool ScreenLink::supportsHighResolution() const
 
 bool ScreenLink::supportsRelativeMouse() const
 {
-  return m_authenticated && m_socket && m_socket->sslConfiguration().nextNegotiatedProtocol() == relativeProtocol;
+  return supportsGameCapture() || (m_authenticated && m_socket &&
+      m_socket->sslConfiguration().nextNegotiatedProtocol() == relativeProtocol);
+}
+
+bool ScreenLink::supportsGameCapture() const
+{
+  return m_authenticated && m_socket && m_socket->sslConfiguration().nextNegotiatedProtocol() == captureProtocol;
 }
 
 bool ScreenLink::start(const QJsonObject &route, const QString &pem, bool share)
@@ -47,7 +54,7 @@ bool ScreenLink::start(const QJsonObject &route, const QString &pem, bool share)
   m_tls = QSslConfiguration::defaultConfiguration();
   // Legacy viewers require the exact View/1 hello and reject unknown messages.
   // Negotiate the larger JPEG bounds without changing that wire format.
-  m_tls.setAllowedNextProtocols({relativeProtocol, highResolutionProtocol});
+  m_tls.setAllowedNextProtocols({captureProtocol, relativeProtocol, highResolutionProtocol});
   m_tls.setLocalCertificate(certs.first());
   m_tls.setPrivateKey(key);
   m_tls.setProtocol(QSsl::TlsV1_2OrLater);

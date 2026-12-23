@@ -837,6 +837,8 @@ extern const char *const kMsgDMouseMove;
  * @since Protocol version 1.2
  */
 extern const char *const kMsgDMouseRelMove;
+// Negotiated cursor capture state, scoped to a single screen entry.
+extern const char *const kMsgDGameCapture;
 
 /**
  * @brief Mouse wheel scroll event

@@ -9,6 +9,7 @@
 #pragma once
 
 #include "common/Enums.h"
+#include "common/GameMousePolicy.h"
 #include "deskflow/ClipboardChunk.h"
 #include "deskflow/ClipboardTypes.h"
 #include "deskflow/KeyTypes.h"
@@ -123,6 +124,10 @@ private:
 private:
   using MessageParser = ConnectionResult (ServerProxy::*)(const uint8_t *);
 
+  void updateGameProbe();
+  gameMouse::CaptureProbe m_gameProbe;
+  EventQueueTimer *m_gameTimer = nullptr;
+  bool m_entered = false, m_gameReports = false;
   QString m_peerBindAddress;
   Client *m_client = nullptr;
   deskflow::IStream *m_stream = nullptr;

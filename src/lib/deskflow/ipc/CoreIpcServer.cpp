@@ -9,6 +9,7 @@
 #include "base/Log.h"
 #include "common/Constants.h"
 #include "common/GameMouseKey.h"
+#include "common/GameMousePolicy.h"
 #include "common/Settings.h"
 
 #include <QFile>
@@ -24,6 +25,7 @@ CoreIpcServer::CoreIpcServer(QObject *parent) : IpcServer(parent, kCoreIpcName, 
 {
   assert(s_instance == nullptr);
   s_instance = this;
+  gameMouse::configuredMode = gameMouse::modeFrom(Settings::value(Settings::Gui::GameMouseMode).toInt());
   gameMouse::shortcut = gameMouse::parse(Settings::value(Settings::Gui::GameMouseKey).toString());
 }
 
@@ -40,6 +42,10 @@ void CoreIpcServer::processCommand(QLocalSocket *clientSocket, const QString &co
     writeToClientSocket(clientSocket, QStringLiteral("ok"));
     broadcastCommand(QStringLiteral("bye"));
     Q_EMIT stopProcessRequested();
+    return;
+  }
+  if (command == "gameMouseMode") {
+    gameMouse::configuredMode = gameMouse::modeFrom(parts.value(1).toInt());
     return;
   }
   if (command == "gameMouseKey") {

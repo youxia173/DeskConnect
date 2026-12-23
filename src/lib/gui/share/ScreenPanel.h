@@ -33,6 +33,9 @@ private:
   friend class ScreenShareTests;
   class QKeySequenceEdit *m_gameEdit;
   QLabel *m_gameState;
+  QComboBox *m_gameMode;
+  gameMouse::CaptureProbe m_captureProbe;
+  QTimer m_captureTimer;
   bool m_crossGame = false;
 #ifdef Q_OS_WIN
   static QImage capturePrimaryDesktop();

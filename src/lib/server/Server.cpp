@@ -32,6 +32,7 @@
 #include "net/TCPSocket.h"
 #include "server/ClientListener.h"
 #include "server/ClientProxy.h"
+#include "server/ClientProxy1_5.h"
 #include "server/ClientProxyUnknown.h"
 #include "server/PrimaryClient.h"
 
@@ -160,6 +161,7 @@ Server::Server(ServerConfig &config, PrimaryClient *primaryClient, deskflow::Scr
 
 Server::~Server()
 {
+  clearGameTimer();
   m_clipboardFiles.clear();
   m_screen->getPlatformScreen()->clearDelayedFilePaste();
   // remove event handlers and timers
@@ -606,6 +608,7 @@ void Server::switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forSc
     }
 #endif
 
+    clearGameTimer();
     setGameMouse(false);
     m_gameKey = 0;
     // cut over
@@ -617,6 +620,9 @@ void Server::switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forSc
 
     // enter new screen
     m_active->enter(x, y, m_seqNum, m_primaryClient->getToggleMask(), forScreensaver);
+    m_gameChord = gameMouse::shortcut.load();
+    const bool eligible = dst != m_primaryClient && !forScreensaver && !m_keyboardBroadcasting && m_gameChord;
+    setGameMouse(m_gamePolicy.begin(eligible ? gameMouse::configuredMode.load() : gameMouse::Mode::Manual));
 #ifdef _WIN32
     m_edgeReturn.enter(exitSide);
 #endif
@@ -1235,6 +1241,10 @@ void Server::sendOptions(BaseClientProxy *client) const
   optionsList.push_back(1);
   optionsList.push_back(kOptionAndroidRecovery);
   optionsList.push_back(1);
+  if (dynamic_cast<ClientProxy1_5 *>(client)) {
+    optionsList.push_back(kOptionGameCapture);
+    optionsList.push_back(1);
+  }
   // send the options
   client->resetOptions();
   client->setOptions(optionsList);
@@ -1609,6 +1619,7 @@ void Server::handleKeyboardBroadcastEvent(const Event &event)
 {
   const auto *info = static_cast<KeyboardBroadcastInfo *>(event.getData());
 
+  m_gamePolicy.begin(gameMouse::Mode::Manual);
   setGameMouse(false);
   // choose new state
   bool newState;
@@ -1642,6 +1653,7 @@ void Server::handleLockCursorToScreenEvent(const Event &event)
 {
   const auto *info = static_cast<LockCursorToScreenInfo *>(event.getData());
   if (m_gameMouse) {
+    m_gamePolicy.toggle();
     setGameMouse(false);
     if (info->m_state == LockCursorToScreenInfo::kToggle)
       return;
@@ -1871,6 +1883,34 @@ void Server::onScreensaver(bool activated)
   }
 }
 
+void Server::clearGameTimer()
+{
+  if (m_captureTimer) {
+    m_events->removeHandler(EventTypes::Timer, m_captureTimer);
+    m_events->deleteTimer(m_captureTimer);
+    m_captureTimer = nullptr;
+  }
+}
+
+void Server::onGameCapture(BaseClientProxy *sender, uint32_t sequence, bool captured)
+{
+  if (sender != m_active || sender == m_primaryClient || sequence != m_seqNum || m_keyboardBroadcasting)
+    return;
+  setGameMouse(m_gamePolicy.report(captured));
+  if (!m_gamePolicy.captured()) {
+    clearGameTimer();
+    return;
+  }
+  m_lastCapture.start();
+  if (!m_captureTimer) {
+    m_captureTimer = m_events->newTimer(0.4, nullptr);
+    m_events->addHandler(EventTypes::Timer, m_captureTimer, [this](const auto &) {
+      if (m_gamePolicy.captured() && m_lastCapture.elapsed() > 1500)
+        setGameMouse(m_gamePolicy.report(false));
+    });
+  }
+}
+
 void Server::setGameMouse(bool active)
 {
   if (active == m_gameMouse)
@@ -1902,7 +1942,7 @@ void Server::onKeyDown(KeyID id, KeyModifierMask mask, KeyButton button, const s
         m_gameButton = button;
         m_gameKey = id;
         m_gameChord = chord;
-        setGameMouse(!m_gameMouse);
+        setGameMouse(m_gamePolicy.toggle());
       }
       return;
     }
@@ -2452,6 +2492,8 @@ void Server::forceLeaveClient(const BaseClientProxy *client)
     );
 
     // cut over
+    clearGameTimer();
+    m_gamePolicy.begin(gameMouse::Mode::Manual);
     setGameMouse(false);
     m_gameKey = 0;
     m_active = m_primaryClient;

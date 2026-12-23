@@ -761,8 +761,10 @@ void CoreProcess::fileTransferFullSpeed()
 
 void CoreProcess::refreshGameMouseKey()
 {
-  if (m_coreIpcClient && m_coreIpcClient->isConnected())
+  if (m_coreIpcClient && m_coreIpcClient->isConnected()) {
     m_coreIpcClient->gameMouseKey(Settings::value(Settings::Gui::GameMouseKey).toString());
+    m_coreIpcClient->gameMouseMode(Settings::value(Settings::Gui::GameMouseMode).toInt());
+  }
 }
 
 void CoreProcess::peerPort(int port)

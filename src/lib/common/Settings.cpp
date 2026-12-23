@@ -288,6 +288,8 @@ QVariant Settings::defaultValue(const QString &key)
   if (key == Core::MouseLocatorStyle)
     return QStringLiteral("ripple");
 
+  if (key == Gui::GameMouseMode)
+    return 0;
   if (key == Gui::GameMouseKey)
     return QStringLiteral("Ctrl+Shift+F9");
 

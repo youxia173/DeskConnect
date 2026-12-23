@@ -9,6 +9,8 @@
 #pragma once
 
 #include "base/Event.h"
+#include "common/GameMousePolicy.h"
+#include <QElapsedTimer>
 #include "base/Stopwatch.h"
 #include "common/NetworkProtocol.h"
 #include "deskflow/Clipboard.h"
@@ -213,6 +215,7 @@ public:
   void onFileChunk(BaseClientProxy *sender, uint8_t mark, const std::string &data);
   //! Handle CFTR (paste requested remote file contents)
   void onClipboardFileRequest(BaseClientProxy *sender);
+  void onGameCapture(BaseClientProxy *sender, uint32_t sequence, bool captured);
   void registerPeerFiles(BaseClientProxy *sender, unsigned port);
   void onAndroidRecovery(BaseClientProxy *sender, const std::string &id, bool enabled);
   void onClipboardFileOffer(BaseClientProxy *sender, const std::string &message);
@@ -493,6 +496,10 @@ private:
 
   // relative mouse move option
   void setGameMouse(bool active);
+  void clearGameTimer();
+  gameMouse::Policy m_gamePolicy;
+  QElapsedTimer m_lastCapture;
+  EventQueueTimer *m_captureTimer = nullptr;
   bool m_gameMouse = false;
   unsigned m_gameChord = 0;
   KeyButton m_gameButton = 0;

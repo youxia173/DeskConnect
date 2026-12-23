@@ -2,6 +2,7 @@
 #include "common/Settings.h"
 #include "common/GameMouseKey.h"
 #include <QKeySequenceEdit>
+#include <QLabel>
 #include "gui/share/WebShare.h"
 #include "gui/share/ShareQuality.h"
 #include "gui/share/SystemAudio.h"
@@ -374,6 +375,11 @@ private Q_SLOTS:
     auto *edit = panel.findChild<QKeySequenceEdit *>("gameMouseKey");
     QVERIFY(edit);
     QCOMPARE(edit->keySequence(), QKeySequence("Ctrl+Shift+F9"));
+    auto *mode = panel.findChild<QComboBox *>("gameMouseMode");
+    QVERIFY(mode && mode->currentIndex() == 0);
+    mode->setCurrentIndex(2);
+    QCOMPARE(Settings::value(Settings::Gui::GameMouseMode).toInt(), 2);
+    mode->setCurrentIndex(0);
     QSignalSpy changes(&panel, &ScreenPanel::gameShortcutChanged);
     edit->setKeySequence(QKeySequence("Ctrl+F8"));
     QCOMPARE(changes.size(), 1);
@@ -411,6 +417,31 @@ private Q_SLOTS:
       QMouseEvent e(QEvent::MouseMove, pos, view.mapToGlobal(pos), Qt::NoButton, Qt::RightButton, {});
       QApplication::sendEvent(&view, &e);
     };
+    // Transition during a right drag must not release buttons or inject a warp.
+    QTest::mousePress(&view, Qt::RightButton, {}, center);
+    spy.clear();
+    view.reportCapture(true);
+    move(center);
+    move(center + QPoint(14, 3));
+    QCOMPARE(spy.size(), 1);
+    QCOMPARE(spy.first()[0].toChar(), QChar('D'));
+    view.reportCapture(false);
+    QTest::mouseRelease(&view, Qt::RightButton, {}, center);
+    QCOMPARE(spy.last()[0].toChar(), QChar('B'));
+    QCOMPARE(spy.last()[2].toInt(), 0);
+    for (const auto &event : spy)
+      QVERIFY(event[0].toChar() != QChar('R'));
+    view.reportCapture(true);
+    toggle();
+    view.reportCapture(true);
+    move(center);
+    QCOMPARE(spy.last()[0].toChar(), QChar('M'));
+    view.reportCapture(false);
+    view.reportCapture(true);
+    QTest::qWait(1900);
+    move(center);
+    QCOMPARE(spy.last()[0].toChar(), QChar('M'));
+    spy.clear();
     toggle();
     for (const auto &event : spy)
       QVERIFY(event.at(1).toInt() != int(Qt::Key_F9));
@@ -666,6 +697,11 @@ private Q_SLOTS:
       QTest::mouseClick(viewer(), Qt::LeftButton, Qt::NoModifier, viewer()->contentsRect().center());
       QTRY_VERIFY(sender.m_input.stats().accepted >= accepted + 4);
       QVERIFY(sender.m_input.m_buttons.isEmpty());
+      sender.m_captureTimer.stop();
+      sender.m_link.send('G', QByteArray(1, 1));
+      QTRY_VERIFY(viewer()->findChild<QLabel *>("gameMouseIndicator")->text().contains("已开启"));
+      sender.m_link.send('G', QByteArray(1, 0));
+      QTRY_VERIFY(!viewer()->findChild<QLabel *>("gameMouseIndicator")->text().contains("已开启"));
       receiver.sendInput('D', -7, 12);
       QTRY_COMPARE(sender.m_relativeCount, 1u);
       QCOMPARE(sender.m_relativeX, -7);
@@ -706,6 +742,8 @@ private Q_SLOTS:
     QVERIFY(host.start(b, local, true));
     QVERIFY(viewer.start(a, other, false));
     QTRY_COMPARE_WITH_TIMEOUT(start.count(), 1, 6000);
+    QVERIFY(host.supportsGameCapture());
+    QVERIFY(viewer.supportsGameCapture());
     QVERIFY(host.supportsRelativeMouse());
     QVERIFY(viewer.supportsRelativeMouse());
     QVERIFY(host.supportsHighResolution());

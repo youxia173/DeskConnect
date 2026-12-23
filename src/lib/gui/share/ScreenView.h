@@ -5,6 +5,8 @@
 #include <QElapsedTimer>
 #include <QKeySequence>
 #include <QWidget>
+#include <QTimer>
+#include "common/GameMousePolicy.h"
 
 class ScreenView final : public QWidget
 {
@@ -12,7 +14,8 @@ class ScreenView final : public QWidget
 public:
   explicit ScreenView(QKeySequence releaseKey = QKeySequence(Qt::ALT | Qt::Key_Escape));
   ~ScreenView() override;
-  void configureGame(const QKeySequence &shortcut, bool supported);
+  void configureGame(const QKeySequence &shortcut, bool supported, gameMouse::Mode mode = gameMouse::Mode::Smart);
+  void reportCapture(bool captured);
   void display(const QImage &image);
   bool hasFrame() const
   {
@@ -41,6 +44,9 @@ private:
   void relativeMotion(int dx, int dy);
   QKeySequence m_gameKey;
   class QLabel *m_gameLabel;
+  gameMouse::Mode m_mode = gameMouse::Mode::Smart;
+  gameMouse::Policy m_policy;
+  QTimer m_expiry;
   bool m_gameSupported = false;
   bool m_gameMouse = false;
   int m_consumedKey = 0;

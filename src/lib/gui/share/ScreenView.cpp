@@ -45,11 +45,16 @@ ScreenView::ScreenView(QKeySequence releaseKey)
     button->setFocusPolicy(Qt::NoFocus);
   }
   m_strip->setAutoFillBackground(true);
+  m_expiry.setSingleShot(true);
+  connect(&m_expiry, &QTimer::timeout, this, [this] { reportCapture(false); });
   connect(m_control, &QCheckBox::toggled, this, [this](bool on) {
     m_autoPending = false;
-    if (on)
+    if (on) {
       setFocus();
-    else {
+      setGameMouse(m_policy.begin(m_gameSupported && !m_gameKey.isEmpty() ? m_mode : gameMouse::Mode::Manual));
+    } else {
+      m_expiry.stop();
+      m_policy.begin(gameMouse::Mode::Manual);
       setGameMouse(false);
       releaseInput();
     }
@@ -112,8 +117,21 @@ ScreenView::~ScreenView()
   setGameMouse(false);
 }
 
-void ScreenView::configureGame(const QKeySequence &shortcut, bool supported)
+void ScreenView::reportCapture(bool captured)
 {
+  if (!m_control->isChecked() || !m_gameSupported || m_gameKey.isEmpty() || m_mode != gameMouse::Mode::Smart)
+    return;
+  if (captured)
+    m_expiry.start(1600);
+  else
+    m_expiry.stop();
+  // Do not send releaseInput here: the held right/middle button belongs to the drag.
+  setGameMouse(m_policy.report(captured));
+}
+
+void ScreenView::configureGame(const QKeySequence &shortcut, bool supported, gameMouse::Mode mode)
+{
+  m_mode = mode;
   m_gameKey = shortcut;
   m_gameSupported = supported;
   m_gameLabel->setText(supported ? tr("游戏鼠标 · %1").arg(shortcut.toString(QKeySequence::NativeText))
@@ -170,7 +188,7 @@ void ScreenView::setGameMouse(bool enabled)
     const auto platform = QGuiApplication::platformName();
     if (isActiveWindow() && hasFocus() && (platform == "windows" || platform == "xcb"))
       QCursor::setPos(m_savedCursor);
-    configureGame(m_gameKey, m_gameSupported);
+    configureGame(m_gameKey, m_gameSupported, m_mode);
     qInfo() << "GameMouse viewer off: relative packets" << m_moves << "total" << m_dx << m_dy;
   }
 }
@@ -297,7 +315,7 @@ bool ScreenView::event(QEvent *event)
       if (!key->isAutoRepeat()) {
         m_consumedKey = key->key();
         if (m_gameSupported) {
-          const bool enable = !m_gameMouse;
+          const bool enable = m_policy.toggle();
           releaseInput();
           if (m_control->isChecked() && isVisible())
             setGameMouse(enable);
@@ -359,6 +377,7 @@ bool ScreenView::event(QEvent *event)
       } else if (type == QEvent::Wheel) {
         Q_EMIT input('W', static_cast<QWheelEvent *>(event)->angleDelta().y(), 0);
       } else {
+        m_drag = static_cast<QMouseEvent *>(event)->buttons() != Qt::NoButton;
         Q_EMIT input('B', int(static_cast<QMouseEvent *>(event)->button()), type != QEvent::MouseButtonRelease);
       }
       return true;
