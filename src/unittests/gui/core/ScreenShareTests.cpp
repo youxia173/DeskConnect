@@ -79,7 +79,42 @@ private Q_SLOTS:
       sound->click();
       QTRY_VERIFY(viewer.peek(1000000).contains(status + char(0)));
     }
+    QVERIFY(page.contains("id=\"latency\""));
+    QTcpSocket clock;
+    clock.connectToHost(QHostAddress::LocalHost, port->value());
+    QVERIFY(clock.waitForConnected(2000));
+    clock.write("GET /clock HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(port->value()) +
+                "\r\nX-DeskConnect: clock\r\n\r\n");
+    QTRY_VERIFY(clock.peek(2048).contains("200 OK"));
+    bool numeric = false;
+    clock.readAll().split('\n').last().toLongLong(&numeric);
+    QVERIFY(numeric);
+    QTcpSocket live;
+    live.connectToHost(QHostAddress::LocalHost, port->value());
+    QVERIFY(live.waitForConnected(2000));
+    live.write("POST /watch HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(port->value()) +
+               "\r\nX-DeskConnect: view\r\nContent-Length: 6\r\n\r\nabcdef");
+    QTRY_VERIFY(live.peek(4096).contains("200 OK"));
     dialog.close();
+    QVERIFY(!dialog.isVisible());
+    QVERIFY(!network->isEnabled());
+    QCOMPARE(pin->text(), QString("abcdef"));
+    QDialog *banner = nullptr;
+    for (auto *w : QApplication::topLevelWidgets())
+      if (w->findChild<QPushButton *>("manageWebShare"))
+        banner = qobject_cast<QDialog *>(w);
+    QVERIFY(banner);
+    banner->close();
+    QVERIFY(!banner->isVisible());
+    dialog.showBanner();
+    QVERIFY(banner->isVisible());
+    banner->findChild<QPushButton *>("manageWebShare")->click();
+    QVERIFY(dialog.isVisible());
+    QTest::keyClick(&dialog, Qt::Key_Escape);
+    QVERIFY(!dialog.isVisible());
+    QCOMPARE(live.state(), QAbstractSocket::ConnectedState);
+    QTest::keyClick(banner, Qt::Key_Escape, Qt::AltModifier);
+    QTRY_COMPARE(live.state(), QAbstractSocket::UnconnectedState);
     QVERIFY(network->isEnabled());
     QVERIFY(pin->text() != "abcdef");
     QVERIFY(reserve.listen(QHostAddress::LocalHost, port->value()));
@@ -148,10 +183,11 @@ private Q_SLOTS:
     server.mute(first);
     server.broadcast('S', QByteArray(1, 1));
     server.broadcast('A', "sound");
-    server.broadcast('F', "image");
+    server.broadcast('F', "image", 1234);
     QTRY_VERIFY(a.peek(4096).contains("image") && b.peek(4096).contains("image"));
     QVERIFY(a.peek(4096).contains(QByteArray::fromHex("530000000103")));
     QVERIFY(b.peek(4096).contains(QByteArray::fromHex("530000000101")));
+    QVERIFY(a.peek(4096).contains(QByteArray::fromHex("5400000004") + "1234" + QByteArray::fromHex("4600000005") + "image"));
     QVERIFY(!a.readAll().contains("sound"));
     QVERIFY(b.readAll().contains("sound"));
     server.ban(first);

@@ -88,9 +88,35 @@ ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
   auto *browser = new QPushButton(tr("网页共享…"));
   header->addWidget(browser);
   layout->addLayout(header);
-  connect(browser, &QPushButton::clicked, this, [this] {
-    if (!m_web)
+  auto *webRow = new QWidget;
+  webRow->setObjectName("webStatusRow");
+  auto *webLayout = new QHBoxLayout(webRow);
+  webLayout->setContentsMargins(0, 0, 0, 0);
+  auto *webStatus = new QLabel;
+  webStatus->setWordWrap(true);
+  webLayout->addWidget(webStatus, 1);
+  auto *banner = new QPushButton(tr("显示浮窗"));
+  auto *endWeb = new QPushButton(tr("结束网页共享"));
+  endWeb->setObjectName("endWebShare");
+  webLayout->addWidget(banner);
+  webLayout->addWidget(endWeb);
+  layout->addWidget(webRow);
+  webRow->hide();
+  browser->setObjectName("openWebShare");
+  connect(browser, &QPushButton::clicked, this, [=, this] {
+    if (!m_web) {
       m_web = new WebShare(this);
+      connect(m_web, &WebShare::sharingStatus, webRow, [=](const QString &text) {
+        webStatus->setText(text);
+        webRow->setVisible(!text.isEmpty());
+      });
+      connect(m_web, &WebShare::emergencyStop, this, [this] {
+        if (m_view)
+          m_view->releaseControl();
+      });
+      connect(endWeb, &QPushButton::clicked, m_web, &WebShare::endSharing);
+      connect(banner, &QPushButton::clicked, m_web, &WebShare::showBanner);
+    }
     m_web->showNormal();
     m_web->raise();
     m_web->activateWindow();

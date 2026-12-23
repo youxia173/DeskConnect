@@ -2,6 +2,7 @@
 #pragma once
 #include "WebStream.h"
 #include "WindowSource.h"
+#include <QAbstractNativeEventFilter>
 #include <QDialog>
 #include <QPointer>
 #include <QScreen>
@@ -17,14 +18,25 @@ class QListWidget;
 class SystemAudio;
 class PortalScreen;
 
-class WebShare final : public QDialog
+class WebShare final : public QDialog, private QAbstractNativeEventFilter
 {
+  Q_OBJECT
 public:
   explicit WebShare(QWidget *parent);
   ~WebShare() override;
   static QImage qr(const QString &url);
+  void endSharing();
+  void showBanner();
+
+Q_SIGNALS:
+  void sharingStatus(const QString &text);
+  void emergencyStop();
 
 private:
+  void armEscape();
+  void disarmEscape();
+  bool nativeEventFilter(const QByteArray &, void *, qintptr *) override;
+  bool eventFilter(QObject *, QEvent *) override;
   void reload();
   void start();
   void listen();
@@ -33,7 +45,7 @@ private:
   void capture();
   void status();
   void newPin();
-  void closeEvent(QCloseEvent *event) override;
+  void reject() override;
 
   QComboBox *m_network, *m_source, *m_quality;
   QLineEdit *m_pin;
@@ -52,6 +64,9 @@ private:
   SystemAudio *m_audio = nullptr;
   PortalScreen *m_portal = nullptr;
   quint64 m_generation = 0;
+  bool m_globalEscape = false;
+  struct xcb_connection_t *m_xcb = nullptr;
+  class QSocketNotifier *m_notifier = nullptr;
   bool m_audioFailed = false;
   bool m_running = false, m_busy = false, m_wayland = false;
 };

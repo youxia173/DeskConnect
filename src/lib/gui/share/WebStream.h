@@ -32,7 +32,8 @@ public:
   }
   void ban(quint64 id);
   void mute(quint64 id);
-  void broadcast(char type, const QByteArray &payload);
+  qint64 elapsedMs() const { return m_clock.elapsed(); }
+  void broadcast(char type, const QByteArray &payload, qint64 capturedAt = -1);
 Q_SIGNALS:
   void changed();
 

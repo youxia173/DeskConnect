@@ -130,6 +130,8 @@ void WebStream::request(QTcpSocket *s)
   if (m_blocked.contains(address) || fields["host"] != url().mid(7).toLatin1() ||
       (fields.contains("origin") && fields["origin"] != url().toLatin1()) || fields.contains("transfer-encoding"))
     return reply(s, "403 Forbidden");
+  if (first == "GET /clock HTTP/1.1" && fields["x-deskconnect"] == "clock")
+    return reply(s, "200 OK", QByteArray::number(elapsedMs()));
   if (first == "GET / HTTP/1.1")
     return reply(s, "200 OK", webViewerPage);
   if (first != "POST /watch HTTP/1.1" || fields["x-deskconnect"] != "view")
@@ -185,12 +187,21 @@ void WebStream::mute(quint64 id)
   Q_EMIT changed();
 }
 
-void WebStream::broadcast(char type, const QByteArray &payload)
+void WebStream::broadcast(char type, const QByteArray &payload, qint64 capturedAt)
 {
   if (payload.isEmpty() || payload.size() > ShareQuality::maxBytes)
     return;
-  QByteArray packet(5, type);
-  qToBigEndian<quint32>(quint32(payload.size()), packet.data() + 1);
+  // Keep the timestamp and JPEG in the same chunk so backpressure drops both.
+  QByteArray packet;
+  if (type == 'F') {
+    const auto stamp = QByteArray::number(capturedAt < 0 ? elapsedMs() : capturedAt);
+    packet.append('T').append(QByteArray(4, 0));
+    qToBigEndian<quint32>(quint32(stamp.size()), packet.data() + 1);
+    packet += stamp;
+  }
+  const auto offset = packet.size();
+  packet.append(QByteArray(5, type));
+  qToBigEndian<quint32>(quint32(payload.size()), packet.data() + offset + 1);
   packet += payload;
   const auto chunk = QByteArray::number(packet.size(), 16) + "\r\n" + packet + "\r\n";
   for (auto *s : m_live.keys()) {

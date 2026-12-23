@@ -7,9 +7,16 @@
 #include "PortalScreen.h"
 #endif
 #include <QApplication>
+#include <QKeyEvent>
+#include <QSocketNotifier>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#elif defined(DC_CAPTURE_X11)
+#include <cstdlib>
+#include <xcb/xcb.h>
+#endif
 #include <QCheckBox>
 #include <QClipboard>
-#include <QCloseEvent>
 #include <QComboBox>
 #include <QFormLayout>
 #include <QFutureWatcher>
@@ -139,7 +146,7 @@ WebShare::WebShare(QWidget *parent) : QDialog(parent)
   });
   connect(&m_server, &WebStream::changed, this, &WebShare::viewers);
   connect(&m_timer, &QTimer::timeout, this, &WebShare::capture);
-  connect(this, &QDialog::finished, this, [this] { stop(tr("共享已停止")); });
+  connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { stop({}); });
   for (auto *b : findChildren<QPushButton *>())
     b->setAutoDefault(false);
   reload();
@@ -152,10 +159,141 @@ WebShare::~WebShare()
   stop({});
 }
 
-void WebShare::closeEvent(QCloseEvent *event)
+void WebShare::reject()
 {
+  // QDialog routes both the title-bar close button and Escape through reject().
+  if (m_server.isListening()) {
+    hide();
+    return;
+  }
   stop(tr("共享已停止"));
-  QDialog::closeEvent(event);
+  QDialog::reject();
+}
+
+void WebShare::endSharing()
+{
+  stop(tr("共享已停止，访问码已刷新"));
+}
+
+void WebShare::showBanner()
+{
+  if (m_banner) {
+    m_banner->showNormal();
+    m_banner->raise();
+  }
+}
+
+void WebShare::armEscape()
+{
+  qApp->installEventFilter(this);
+#ifdef Q_OS_WIN
+  if (qApp->platformName() == "windows") {
+    m_globalEscape = RegisterHotKey(nullptr, 0x4d4a, MOD_ALT | MOD_NOREPEAT, VK_ESCAPE);
+    if (m_globalEscape)
+      qApp->installNativeEventFilter(this);
+  }
+#elif defined(DC_CAPTURE_X11)
+  if (qApp->platformName() != "xcb" || m_wayland)
+    return;
+  int index = 0;
+  auto *connection = xcb_connect(nullptr, &index);
+  if (xcb_connection_has_error(connection)) {
+    xcb_disconnect(connection);
+    return;
+  }
+  const auto *setup = xcb_get_setup(connection);
+  auto screen = xcb_setup_roots_iterator(setup);
+  while (index-- && screen.rem)
+    xcb_screen_next(&screen);
+  const auto first = setup->min_keycode;
+  auto cookie = xcb_get_keyboard_mapping(connection, first, setup->max_keycode - first + 1);
+  auto *map = xcb_get_keyboard_mapping_reply(connection, cookie, nullptr);
+  int code = 0;
+  if (map && map->keysyms_per_keycode) {
+    auto *symbols = xcb_get_keyboard_mapping_keysyms(map);
+    for (int i = first; i <= setup->max_keycode; ++i)
+      if (symbols[(i - first) * map->keysyms_per_keycode] == 0xff1b) {
+        code = i;
+        break;
+      }
+  }
+  std::free(map);
+  if (!screen.rem || !code) {
+    xcb_disconnect(connection);
+    return;
+  }
+  for (int locks : {0, 2, 16, 18}) {
+    auto grab = xcb_grab_key_checked(connection, 0, screen.data->root, XCB_MOD_MASK_1 | locks, code,
+                                     XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC);
+    if (auto *error = xcb_request_check(connection, grab)) {
+      std::free(error);
+      xcb_disconnect(connection);
+      return;
+    }
+  }
+  m_xcb = connection;
+  m_globalEscape = true;
+  m_notifier = new QSocketNotifier(xcb_get_file_descriptor(connection), QSocketNotifier::Read, this);
+  connect(m_notifier, &QSocketNotifier::activated, this, [this] {
+    while (auto *e = xcb_poll_for_event(m_xcb)) {
+      const bool pressed = (e->response_type & 127) == XCB_KEY_PRESS;
+      std::free(e);
+      if (pressed) {
+        Q_EMIT emergencyStop();
+        endSharing();
+        return;
+      }
+    }
+  });
+#endif
+}
+
+void WebShare::disarmEscape()
+{
+  qApp->removeEventFilter(this);
+#ifdef Q_OS_WIN
+  if (m_globalEscape) {
+    qApp->removeNativeEventFilter(this);
+    UnregisterHotKey(nullptr, 0x4d4a);
+  }
+#elif defined(DC_CAPTURE_X11)
+  if (m_xcb) {
+    m_notifier->setEnabled(false);
+    m_notifier->deleteLater();
+    m_notifier = nullptr;
+    xcb_disconnect(m_xcb);
+    m_xcb = nullptr;
+  }
+#endif
+  m_globalEscape = false;
+}
+
+bool WebShare::nativeEventFilter(const QByteArray &, void *message, qintptr *)
+{
+#ifdef Q_OS_WIN
+  auto *msg = static_cast<MSG *>(message);
+  if (m_globalEscape && msg->message == WM_HOTKEY && msg->wParam == 0x4d4a) {
+    Q_EMIT emergencyStop();
+    endSharing();
+    return true;
+  }
+#else
+  Q_UNUSED(message);
+#endif
+  return false;
+}
+
+bool WebShare::eventFilter(QObject *object, QEvent *event)
+{
+  if (m_running && event->type() == QEvent::KeyPress) {
+    auto *key = static_cast<QKeyEvent *>(event);
+    if (key->keyCombination() == QKeyCombination(Qt::AltModifier, Qt::Key_Escape)) {
+      Q_EMIT emergencyStop();
+      endSharing();
+      return true;
+    }
+  }
+  return QDialog::eventFilter(object, event);
 }
 
 void WebShare::newPin()
@@ -277,12 +415,22 @@ void WebShare::listen()
   auto *label = new QLabel;
   label->setObjectName("viewerCount");
   row->addWidget(label);
+  auto *manage = new QPushButton(tr("管理"));
+  manage->setObjectName("manageWebShare");
+  row->addWidget(manage);
+  connect(manage, &QPushButton::clicked, this, [this] {
+    showNormal();
+    raise();
+    activateWindow();
+  });
   auto *end = new QPushButton(tr("停止网页共享"));
   row->addWidget(end);
-  connect(end, &QPushButton::clicked, m_banner, &QDialog::reject);
-  connect(m_banner, &QDialog::finished, this, [this] { stop(tr("共享已结束")); });
+  connect(end, &QPushButton::clicked, this, &WebShare::endSharing);
+  m_banner->setWindowTitle(tr("DeskConnect · 关闭隐藏浮窗"));
+  armEscape();
   m_banner->move(qApp->primaryScreen()->availableGeometry().topLeft() + QPoint(20, 20));
   m_banner->show();
+  setWindowTitle(tr("DeskConnect · 网页共享中（关闭此窗口后继续共享）"));
   m_pin->deselect();
   m_timer.start(120);
   status();
@@ -293,6 +441,9 @@ void WebShare::stop(const QString &message)
   if (!m_running)
     return;
   m_running = false;
+  disarmEscape();
+  Q_EMIT sharingStatus({});
+  setWindowTitle(tr("DeskConnect · 网页共享"));
   m_busy = false;
   ++m_generation;
   m_timer.stop();
@@ -337,6 +488,7 @@ void WebShare::status()
       m_audioFailed ? tr("系统声音采集失败，画面仍在共享。检查默认播放设备后重新勾选声音即可重试。") : text
   );
   if (m_banner) {
+    Q_EMIT sharingStatus(text + (m_globalEscape ? tr(" · Alt+Esc 结束") : tr(" · Alt+Esc 仅在应用内有效")));
     m_banner->findChild<QLabel *>("viewerCount")->setText(text);
     m_banner->adjustSize();
   }
@@ -411,6 +563,7 @@ void WebShare::capture()
 {
   if (!m_server.count() || m_busy)
     return;
+  const auto capturedAt = m_server.elapsedMs();
   QImage image;
 #ifdef DC_SHARE_PORTAL
   if (m_portal) {
@@ -437,7 +590,7 @@ void WebShare::capture()
   }
   m_busy = true;
   auto *job = new QFutureWatcher<QByteArray>(this);
-  connect(job, &QFutureWatcherBase::finished, this, [this, job, generation = m_generation] {
+  connect(job, &QFutureWatcherBase::finished, this, [this, job, capturedAt, generation = m_generation] {
     job->deleteLater();
     if (generation != m_generation || !m_running)
       return;
@@ -448,7 +601,7 @@ void WebShare::capture()
       return;
     }
     m_timer.setInterval(qBound(100, int(data.size() * m_server.count() / 4096), 1000));
-    m_server.broadcast('F', data);
+    m_server.broadcast('F', data, capturedAt);
   });
   job->setFuture(QtConcurrent::run([image, window = m_window, quality = ShareQuality::selected(m_quality)] {
     return ShareQuality::encode(window.id ? window.grab() : image, quality);

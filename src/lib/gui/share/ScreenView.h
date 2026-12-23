@@ -16,6 +16,7 @@ public:
     return !m_image.isNull();
   }
   void allowControl(bool allowed);
+  void releaseControl() { m_control->setChecked(false); }
   static QRect fit(QSize source, QRect target);
   static QPoint normalized(QRect area, QPoint p);
 

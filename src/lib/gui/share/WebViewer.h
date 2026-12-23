@@ -32,7 +32,8 @@ inline constexpr char webViewerPage[] = R"HTML(<!doctype html>
 main{display:flex;flex-direction:column;height:100vh;height:100dvh;background:#0d0e12}
 header,footer{display:flex;align-items:center;gap:12px;padding:12px 4vw;background:#17191f}
 header{border-bottom:1px solid #30333d}b{font-size:18px;letter-spacing:.3px}
-#state{margin-left:auto;font-size:13px;color:#90d2ff}section{display:grid;place-items:center;flex:1;min-height:0;overflow:auto}
+#latency{font:13px system-ui;font-variant-numeric:tabular-nums;color:#90e4bc;white-space:nowrap}
+header{flex-wrap:wrap;gap:6px 12px}#state{margin-left:auto;font-size:13px;color:#90d2ff}section{display:grid;place-items:center;flex:1;min-height:0;overflow:auto}
 form{width:min(90%,370px);background:#191b22;padding:26px;border:1px solid #30333d;border-radius:16px}
 h1{margin:0 0 8px;font-size:22px}p{color:#b0b8c9;margin:6px 0 18px;line-height:1.6}
 input,button{font:inherit;border:1px solid #454955;border-radius:8px;background:#262932;color:inherit;padding:10px 15px}
@@ -44,7 +45,7 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;margin:auto}
 [hidden]{display:none!important}#msg{color:#ffbeae;min-height:18px;font-size:13px;margin-top:10px}
 @media(max-width:500px){header{font-size:13px}button{padding:8px 12px}b{font-size:16px}}
 </style></head>
-<body><main id="page"><header><b>DeskConnect</b><span>屏幕共享</span><span id="state">仅观看</span></header>
+<body><main id="page"><header><b>DeskConnect</b><span>屏幕共享</span><span id="state">仅观看</span><span id="latency" hidden title="从共享方开始采集到浏览器绘制画面的估算时间">延时测量中</span></header>
 <section id="entry"><form id="join"><h1>加入屏幕共享</h1><p>请输入共享方提供的本次访问码</p>
 <input id="code" type="password" placeholder="访问码" aria-label="访问码" required maxlength="64" autocomplete="off">
 <button id="go">开始观看</button><div role="alert" id="msg"></div></form></section>
@@ -64,19 +65,50 @@ function resizeVideo(){
 }
 $('zoom').onclick=()=>{nativeSize=!nativeSize;resizeVideo()};
 window.addEventListener('resize',resizeVideo);
+// Compare monotonic clocks, independent of either device's wall-clock settings.
+async function syncClock(token){
+ const samples=[];
+ while(controller===token){
+  const probe=new AbortController(), cancel=()=>probe.abort();
+  token.signal.addEventListener('abort',cancel,{once:true});
+  const timeout=setTimeout(cancel,2500);
+  try{
+   const start=performance.now();
+   const resp=await fetch('/clock',{headers:{'X-DeskConnect':'clock'},cache:'no-store',signal:probe.signal});
+   const stamp=Number(await resp.text()), finish=performance.now();
+   if(resp.ok&&Number.isFinite(stamp)&&controller===token){
+    samples.push({rtt:finish-start,offset:(start+finish)/2-stamp});
+    if(samples.length>5)samples.shift();
+    token.offset=samples.reduce((a,b)=>a.rtt<b.rtt?a:b).offset;
+    token.synced=finish;
+   }
+  }catch(e){}finally{clearTimeout(timeout);token.signal.removeEventListener('abort',cancel)}
+  if(controller!==token)return;
+  await new Promise(resolve=>setTimeout(resolve,samples.length>0&&samples.length<3?300:3000));
+ }
+}
+function updateLatency(token){
+ const now=performance.now();
+ const ms=token.drawn-token.capture-token.offset;
+ $('latency').textContent=(!token.drawn||now-token.drawn>3000)?'等待画面':
+  (!Number.isFinite(ms)||now-token.synced>12000)?'延时测量中':'延时约 '+Math.max(0,Math.round(ms))+' ms';
+}
 async function render(token){
  if(drawing)return;
  drawing=true;
  try{
   while(latest && controller===token){
-   const blob=new Blob([latest],{type:'image/jpeg'});latest=null;
+   const {bytes,stamp}=latest;const blob=new Blob([bytes],{type:'image/jpeg'});latest=null;
    let bitmap,url;
    try{
     if(window.createImageBitmap)bitmap=await createImageBitmap(blob);
     else{url=URL.createObjectURL(blob);bitmap=new Image();bitmap.src=url;await bitmap.decode()}
     if(controller!==token)return;
     if(canvas.width!==bitmap.width||canvas.height!==bitmap.height){canvas.width=bitmap.width;canvas.height=bitmap.height;resizeVideo()}
-    ctx.drawImage(bitmap,0,0);$('state').textContent=bitmap.width+' × '+bitmap.height;
+    ctx.drawImage(bitmap,0,0);
+    token.drawn=performance.now();token.capture=stamp;
+    if(!token.firstFrame){token.firstFrame=true;updateLatency(token)}
+    $('state').textContent=bitmap.width+' × '+bitmap.height;
    }finally{if(bitmap&&bitmap.close)bitmap.close();if(url)URL.revokeObjectURL(url)}
   }
  }catch(e){if(controller===token)end('画面解码失败')}finally{drawing=false}
@@ -103,7 +135,8 @@ function soundStatus(value){
  $('sound').textContent=['共享方未开声音','开启声音','共享方采集失败','共享方已静音'][value]||'等待声音状态';
 }
 function end(message){
- if(controller)controller.abort();controller=null;soundStatus(-1);latest=null;
+ if(controller){clearInterval(controller.refresh);controller.abort()}
+ $('latency').hidden=true;controller=null;soundStatus(-1);latest=null;
  canvas.width=1;$('viewport').hidden=true;nativeSize=false;resizeVideo();$('bar').hidden=true;$('entry').hidden=false;
  $('msg').textContent=message;$('go').disabled=false;$('state').textContent='仅观看';
 }
@@ -144,6 +177,9 @@ async function watch(credential,invited){
   if(controller!==token)return;
   if(!resp.ok){end(({401:invited?'链接已失效，请输入本次访问码':'访问码错误',403:'此设备本次无法加入',429:'请一分钟后重试',503:'观看人数已满'})[resp.status]||'连接失败');return}
   $('code').value='';$('entry').hidden=true;$('viewport').hidden=false;$('bar').hidden=false;$('state').textContent='正在等待画面';
+  let stamp;
+  $('latency').hidden=false;updateLatency(token);syncClock(token);
+  token.refresh=setInterval(()=>updateLatency(token),500);
   const reader=resp.body.getReader();const header=new Uint8Array(5);
   let used=0,data=null,offset=0;
   for(;;){
@@ -161,7 +197,8 @@ async function watch(credential,invited){
     const n=Math.min(data.length-offset,value.length-i);
     data.set(value.subarray(i,i+n),offset);offset+=n;i+=n;
     if(offset!==data.length)continue;
-    if(header[0]===70){latest=data;render(token)}
+    if(header[0]===84)stamp=Number(new TextDecoder().decode(data));
+    else if(header[0]===70){latest={bytes:data,stamp};stamp=undefined;render(token)}
     else if(header[0]===65)play(data);
     else if(header[0]===83)soundStatus(data[0]);
     used=0;data=null;
