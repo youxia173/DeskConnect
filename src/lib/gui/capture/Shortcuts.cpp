@@ -183,13 +183,19 @@ void Shortcuts::setupGameMode(QAction *action, bool enabled)
   action->setToolTip("启动时请求管理员授权，仅用于截图快捷键。取消勾选可关闭自动启动。");
   m_monitor = new QTimer(this);
   m_monitor->setInterval(1000);
+  connect(qApp, &QCoreApplication::aboutToQuit, this, &Shortcuts::stopGameMode);
   auto *w = static_cast<QWidget *>(parent());
   connect(m_monitor, &QTimer::timeout, this, [this, w] {
     if (!m_process || WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT)
       return;
     stopGameMode();
     m_gameAction->setText("游戏截图增强（本次已退出）");
-    QMessageBox::warning(w, "DeskConnect", "游戏截图增强进程已退出，已恢复普通快捷键。");
+    auto *notice = new QMessageBox(
+        QMessageBox::Warning, "DeskConnect", "游戏截图增强进程已退出，已恢复普通快捷键。", QMessageBox::Ok, w
+    );
+    notice->setAttribute(Qt::WA_DeleteOnClose);
+    notice->setWindowModality(Qt::NonModal);
+    notice->show();
   });
   connect(action, &QAction::triggered, this, [this](bool on) {
     if (!on) {
