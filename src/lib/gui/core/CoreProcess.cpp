@@ -209,6 +209,11 @@ void CoreProcess::checkExistingProcess()
 
 void CoreProcess::onProcessFinished(int exitCode, QProcess::ExitStatus)
 {
+  if (m_coreIpcClient) {
+    m_coreIpcClient->disconnectFromServer();
+    m_coreIpcClient->deleteLater();
+    m_coreIpcClient = nullptr;
+  }
   m_bluetoothTransport.stop();
   m_bluetoothSession.clear();
   using enum ProcessState;
@@ -325,43 +330,31 @@ void CoreProcess::stopForegroundProcess()
     return;
   }
 
-  if (!m_process) {
-    qCritical("not stopping core desktop process, no process to stop");
+  if (!m_process || m_process->state() == QProcess::NotRunning) {
+    setProcessState(ProcessState::Stopped);
     return;
   }
 
-  qInfo("stopping core desktop process");
-  if (m_coreIpcClient && m_coreIpcClient->isConnected()) {
-    qDebug("sending stop command to core process");
-    m_coreIpcClient->sendStop();
-
-    // Fallback: if the core doesn't confirm shutdown via IPC within the
-    // timeout, force-terminate it so we never hang in the Stopping state.
-    QTimer::singleShot(kRetryDelay, this, [this] {
-      if (m_processState != ProcessState::Stopping) {
-        return;
-      }
-
-      qWarning("core process did not confirm graceful stop in time, forcing terminate");
-
-      if (m_coreIpcClient) {
-        m_coreIpcClient->disconnectFromServer();
-        m_coreIpcClient->deleteLater();
-        m_coreIpcClient = nullptr;
-      }
-
-      if (m_process && m_process->state() == QProcess::ProcessState::Running) {
-        m_process->terminate();
+  // Scope both deadlines to this child. A late timeout must never stop its successor.
+  auto *child = m_process;
+  const bool viaIpc = m_coreIpcClient && m_coreIpcClient->isConnected();
+  qInfo("stopping desktop core pid=%lld via %s", qlonglong(child->processId()), viaIpc ? "IPC" : "terminate");
+  QTimer::singleShot(5000, child, [this, child] {
+    if (child == m_process && m_processState == ProcessState::Stopping && child->state() != QProcess::NotRunning) {
+      qWarning() << "desktop core did not exit after terminate, killing pid" << child->processId();
+      child->kill();
+    }
+  });
+  if (viaIpc) {
+    QTimer::singleShot(kRetryDelay, child, [this, child] {
+      if (child == m_process && m_processState == ProcessState::Stopping && child->state() == QProcess::Running) {
+        qWarning("desktop core did not exit after IPC stop, requesting termination");
+        child->terminate();
       }
     });
-    return;
-  }
-
-  if (m_process->state() == QProcess::ProcessState::Running) {
-    qDebug("process is running, terminating");
-    m_process->terminate();
+    m_coreIpcClient->sendStop();
   } else {
-    qDebug("process is not running, skipping terminate");
+    child->terminate();
   }
 }
 
@@ -425,11 +418,18 @@ void CoreProcess::handleLogLines(const QString &text)
 
 void CoreProcess::start(std::optional<ProcessMode> processModeOption)
 {
-  if (m_processState == ProcessState::Started || m_processState == ProcessState::Starting ||
-      m_processState == ProcessState::Stopping) {
-    qCritical("not starting core process, already started");
+  if (m_processState == ProcessState::Stopping) {
+    qInfo("deferring core start until shutdown completes");
+    m_startAfterStop = true;
+    m_pendingMode = processModeOption;
     return;
   }
+  m_startAfterStop = false;
+  if (m_processState == ProcessState::Started || m_processState == ProcessState::Starting) {
+    qInfo("ignoring duplicate core start request");
+    return;
+  }
+  m_retryTimer.stop();
 
   if (m_mode == Settings::CoreMode::None) {
     qCritical("not starting core process, no core mode set");
@@ -473,6 +473,8 @@ void CoreProcess::start(std::optional<ProcessMode> processModeOption)
   setConnectionState(ConnectionState::Connecting);
 
   if (processMode == ProcessMode::Desktop) {
+    if (m_process)
+      m_process->deleteLater();
     m_process = new QProcess(this);
     connect(m_process, &QProcess::finished, this, &CoreProcess::onProcessFinished, Qt::UniqueConnection);
     connect(
@@ -601,8 +603,11 @@ void CoreProcess::start(std::optional<ProcessMode> processModeOption)
 void CoreProcess::stop(std::optional<ProcessMode> processModeOption)
 {
   QMutexLocker locker(&m_processMutex);
-  m_bluetoothTransport.stop();
+  m_startAfterStop = false;
   m_retryTimer.stop();
+  if (m_processState == ProcessState::Stopping)
+    return;
+  m_bluetoothTransport.stop();
 
   const auto currentMode = Settings::value(Settings::Core::ProcessMode).value<ProcessMode>();
   const auto processMode = processModeOption.value_or(currentMode);
@@ -615,8 +620,7 @@ void CoreProcess::stop(std::optional<ProcessMode> processModeOption)
     m_coreIpcClient = nullptr;
   }
 
-  if (m_processState == ProcessState::Starting) {
-    qDebug("core process is starting, cancelling");
+  if (m_processState == ProcessState::Starting || m_processState == ProcessState::RetryPending) {
     setProcessState(ProcessState::Stopped);
   } else if (m_processState != ProcessState::Stopped) {
     setProcessState(ProcessState::Stopping);
@@ -636,45 +640,15 @@ void CoreProcess::stop(std::optional<ProcessMode> processModeOption)
 
 void CoreProcess::restart()
 {
-  qDebug("restarting core process");
-
-  const auto processMode = Settings::value(Settings::Core::ProcessMode).value<ProcessMode>();
-
-  const bool waitForProcess = m_process && m_process->state() != QProcess::ProcessState::NotRunning;
-
-  if (waitForProcess) {
-    qInfo("waiting for current desktop core to exit before restarting");
-
-    connect(
-        m_process, &QProcess::finished, this,
-        [this](int, QProcess::ExitStatus) {
-          qInfo("desktop core exited, restarting");
-          start();
-        },
-        Qt::SingleShotConnection
-    );
-  }
-
-  if (m_lastProcessMode != std::nullopt && m_lastProcessMode != processMode) {
-    const auto debugMessage =
-        QStringLiteral("process mode changed to %1, stopping %2 process")
-            .arg(processModeToString(processMode), processModeToString(m_lastProcessMode.value()));
-    qDebug().noquote() << debugMessage;
+  if (m_processState != ProcessState::Stopped && m_processState != ProcessState::Stopping)
     stop(m_lastProcessMode);
-  } else {
-    // in service mode: though there is technically no need to stop the service
-    // before restarting it, it does make for cleaner process state tracking,
-    // especially if something goes wrong with starting the service.
-    stop();
-  }
-
-  if (!waitForProcess) {
-    start();
-  }
+  start();
 }
 
 void CoreProcess::cleanup()
 {
+  m_startAfterStop = false;
+  m_retryTimer.stop();
   m_bluetoothTransport.stop();
   qInfo("cleaning up core process");
 
@@ -725,6 +699,13 @@ void CoreProcess::setProcessState(ProcessState state)
   );
   m_processState = state;
   Q_EMIT processStateChanged(state);
+  if (state == ProcessState::Stopped && m_startAfterStop) {
+    // stop() may still hold the mutex. Explicit stop/cleanup cancels this request.
+    QTimer::singleShot(0, this, [this] {
+      if (m_startAfterStop && m_processState == ProcessState::Stopped)
+        start(m_pendingMode);
+    });
+  }
 }
 
 bool CoreProcess::sendFiles(const QString &peer, const QStringList &paths)
