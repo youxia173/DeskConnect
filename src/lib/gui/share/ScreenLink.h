@@ -15,6 +15,7 @@ public:
   void stop();
   void send(char type, const QByteArray &data = {});
   bool supportsHighResolution() const;
+  bool supportsRelativeMouse() const;
   bool active() const
   {
     return isListening() || m_socket;

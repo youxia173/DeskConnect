@@ -102,6 +102,11 @@ static void submitDesktopInput(INPUT &input)
     reportedFailure = false;
   }
   if (input.type == INPUT_MOUSE && (input.mi.dwFlags & MOUSEEVENTF_MOVE)) {
+    if (delivered && !(input.mi.dwFlags & MOUSEEVENTF_ABSOLUTE)) {
+      ++mouseDiagnostics::relativeAccepted;
+      mouseDiagnostics::relativeX += input.mi.dx;
+      mouseDiagnostics::relativeY += input.mi.dy;
+    }
     if (delivered)
       ++mouseDiagnostics::accepted;
     else
@@ -947,7 +952,8 @@ void MSWindowsDesks::sampleMouseInput(bool flush)
   if (!m_inputStart)
     return;
   const auto now = GetTickCount64();
-  if (now - m_inputStart > 900000)
+  if (now - m_inputStart > 900000 &&
+      (m_isPrimary || (!mouseDiagnostics::relativeReceived.load() && !mouseDiagnostics::relativeAccepted.load())))
     return;
   if (m_isPrimary) {
     if (!flush && now - m_lastReport < 3000)
@@ -974,6 +980,11 @@ void MSWindowsDesks::sampleMouseInput(bool flush)
   DWORD pid = 0;
   GetWindowThreadProcessId(GetForegroundWindow(), &pid);
   using namespace mouseDiagnostics;
+  const auto relative = relativeReceived.exchange(0);
+  const auto injected = relativeAccepted.exchange(0);
+  if (relative || injected)
+    LOG_INFO("MouseCheck relative DMRM=%u injected=%u total=(%lld,%lld)", relative, injected,
+             relativeX.exchange(0), relativeY.exchange(0));
   LOG_INFO("MouseCheck v3 client received=%u ignored=%u dispatched=%u accepted=%u rejected=%u cursorChanges=%u samples=%u foregroundPid=%lu",
            received.exchange(0), ignored.exchange(0), dispatched.exchange(0), accepted.exchange(0),
            rejected.exchange(0), m_cursorChanges, m_cursorSamples, pid);

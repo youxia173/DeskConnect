@@ -6,6 +6,19 @@
  */
 
 #include "ServerTests.h"
+#include "common/GameMouseKey.h"
+
+void ServerTests::gameShortcut()
+{
+  using namespace gameMouse;
+  QCOMPARE(parse("Ctrl+Shift+F9"), encode(kKeyF9, KeyModifierControl | KeyModifierShift | KeyModifierNumLock));
+  QCOMPARE(parse("Ctrl+Alt+G"), encode('g', KeyModifierControl | KeyModifierAlt | KeyModifierCapsLock));
+  QVERIFY(parse("Ctrl+F9") != encode(kKeyF9, KeyModifierControl | KeyModifierShift));
+  QCOMPARE(parse("F12"), encode(kKeyF12, 0));
+  QCOMPARE(parse(""), 0u);
+  QCOMPARE(parse("A"), 0u);
+  QCOMPARE(parse("Ctrl+F13"), 0u);
+}
 #include "server/EdgeReturnGuard.h"
 
 #include "arch/Arch.h"

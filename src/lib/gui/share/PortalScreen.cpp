@@ -173,7 +173,9 @@ void PortalScreen::input(char type, int a, int b)
 {
   if (!m->control || !m->session || m->last.isNull())
     return;
-  if (type == 'M') {
+  if (type == 'D') {
+    xdp_session_pointer_motion(m->session, double(a), double(b));
+  } else if (type == 'M') {
     const auto w = m->width > 0 ? m->width : m->last.width();
     const auto h = m->height > 0 ? m->height : m->last.height();
     xdp_session_pointer_position(m->session, m->node, (w - 1) * (a / 65535.), (h - 1) * (b / 65535.));

@@ -18,6 +18,9 @@
 #include <QImageReader>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QKeySequenceEdit>
+#include <QSignalBlocker>
+#include "common/GameMouseKey.h"
 #include <QPainter>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -156,6 +159,35 @@ ScreenPanel::ScreenPanel(QWidget *parent) : QWidget(parent)
   quality->addWidget(m_releaseKey);
   quality->addStretch();
   layout->addLayout(quality);
+  auto *game = new QHBoxLayout;
+  game->addWidget(new QLabel(tr("游戏鼠标模式")));
+  m_gameEdit = new QKeySequenceEdit;
+  m_gameEdit->setObjectName("gameMouseKey");
+  m_gameEdit->setMaximumSequenceLength(1);
+  m_gameEdit->setClearButtonEnabled(true);
+  m_gameEdit->setKeySequence(QKeySequence::fromString(Settings::value(Settings::Gui::GameMouseKey).toString()));
+  m_gameEdit->setToolTip(tr("在控制端设置。可用 F1–F12 或 Ctrl / Alt 加字母或数字，清空停用。"));
+  game->addWidget(m_gameEdit);
+  m_gameState = new QLabel;
+  m_gameState->setWordWrap(true);
+  game->addWidget(m_gameState, 1);
+  layout->addLayout(game);
+  crossGameChanged(false);
+  connect(m_gameEdit, &QKeySequenceEdit::keySequenceChanged, this, [this](const QKeySequence &seq) {
+    const auto text = seq.toString(QKeySequence::PortableText);
+    const auto pin = Settings::value("capture/pin");
+    if (!seq.isEmpty() && (!gameMouse::parse(text) || text == "F11" || text == "Alt+F4" ||
+        text == "Ctrl+Shift+F10" || text == "Ctrl+Alt+Q" || text == Settings::value("capture/snip").toString() ||
+        text == (pin.isValid() ? pin.toString() : QStringLiteral("Ctrl+Alt+P")))) {
+      const QSignalBlocker block(m_gameEdit);
+      m_gameEdit->setKeySequence(QKeySequence::fromString(Settings::value(Settings::Gui::GameMouseKey).toString()));
+      m_gameState->setText(tr("快捷键冲突或不支持，请换一组。原设置已保留。"));
+      return;
+    }
+    Settings::setValue(Settings::Gui::GameMouseKey, text);
+    crossGameChanged(false);
+    Q_EMIT gameShortcutChanged();
+  });
   m_allow = new QCheckBox(tr("本次允许对方控制键鼠（可操作整个桌面）"));
   layout->addWidget(m_allow);
   m_status = new QLabel;
@@ -194,9 +226,19 @@ ScreenPanel::~ScreenPanel()
   finish({});
 }
 
+void ScreenPanel::crossGameChanged(bool enabled)
+{
+  m_crossGame = enabled;
+  m_gameEdit->setDisabled(enabled || m_link.active());
+  m_gameState->setText(enabled ? tr("游戏鼠标已开启 · 再按一次恢复跨屏")
+      : m_gameEdit->keySequence().isEmpty() ? tr("已停用，点击左侧录入快捷键")
+      : tr("切到副机或控制远程画面后，按快捷键开关相对移动"));
+}
+
 void ScreenPanel::reset()
 {
   finish(tr("连接已结束"));
+  crossGameChanged(false);
   m_crossing = false;
   routes("{}");
 }
@@ -233,6 +275,7 @@ void ScreenPanel::refresh()
   m_allow->setEnabled(available);
   m_quality->setEnabled(idle || m_serving);
   m_releaseKey->setEnabled(idle);
+  m_gameEdit->setEnabled(idle && !m_crossGame);
   m_share->setEnabled(available);
   m_watch->setEnabled(available);
   m_stop->setVisible(!idle);
@@ -256,6 +299,8 @@ void ScreenPanel::start(bool share)
   }
   m_serving = share;
   m_inputs = m_frames = m_blocked = m_releases = 0;
+  m_relativeCount = 0;
+  m_relativeX = m_relativeY = 0;
   m_maxWork = m_maxAck = 0;
   m_phase.invalidate();
   if (share) {
@@ -327,7 +372,7 @@ void ScreenPanel::trace(const QString &event)
   const auto line =
       QStringLiteral("ScreenShare %1 %2 allowed=%3 crossing=%4 frames=%5 inputs=%6 blocked=%7 releases=%8 "
                      "winAccepted=%9 winRejected=%10 lastError=%11 busy=%12 awaitingAck=%13 phaseMs=%14 "
-                     "maxWorkMs=%15 maxAckMs=%16 minimized=%17 hidden=%18")
+                     "maxWorkMs=%15 maxAckMs=%16 minimized=%17 hidden=%18 relative=%19 total=(%20,%21)")
           .arg(m_serving ? "sender" : "viewer", event)
           .arg(m_control)
           .arg(m_crossing)
@@ -344,7 +389,8 @@ void ScreenPanel::trace(const QString &event)
           .arg(m_maxWork)
           .arg(m_maxAck)
           .arg(window()->isMinimized())
-          .arg(!window()->isVisible());
+          .arg(!window()->isVisible())
+          .arg(m_relativeCount).arg(m_relativeX).arg(m_relativeY);
   m_maxWork = m_maxAck = 0;
   qInfo().noquote() << line;
   // The GUI log panel is separate from the core log exported by Save As.
@@ -398,6 +444,7 @@ void ScreenPanel::crossing(bool active)
   if (m_crossing == active)
     return;
   m_crossing = active;
+  crossGameChanged(false);
   if (m_ready)
     updateAccess();
 }
@@ -523,6 +570,11 @@ void ScreenPanel::sendInput(char type, int a, int b)
     ++m_releases;
   else
     ++m_inputs;
+  if (type == 'D') {
+    ++m_relativeCount;
+    m_relativeX += a;
+    m_relativeY += b;
+  }
   QByteArray data(8, Qt::Uninitialized);
   qToBigEndian<qint32>(a, data.data());
   qToBigEndian<qint32>(b, data.data() + 4);
@@ -584,7 +636,8 @@ void ScreenPanel::receive(char type, const QByteArray &data)
       m_ack = false;
       return;
     }
-    if (data.size() == 8 && QByteArray("MKBWR").contains(type)) {
+    if (data.size() == 8 && (QByteArray("MKBWR").contains(type) ||
+                             (type == 'D' && m_link.supportsRelativeMouse()))) {
       if (type == 'R') {
         ++m_releases;
         releaseRemoteInput();
@@ -602,6 +655,12 @@ void ScreenPanel::receive(char type, const QByteArray &data)
 #endif
         const auto before = m_input.stats();
         m_input.apply(type, a, b, m_screen->geometry());
+        if (type == 'D' && (a || b) && a >= -32768 && a <= 32767 && b >= -32768 && b <= 32767 &&
+            m_input.stats().rejected == before.rejected) {
+          ++m_relativeCount;
+          m_relativeX += a;
+          m_relativeY += b;
+        }
         if (!before.rejected && m_input.stats().rejected)
           trace("first-input-failure");
       } else {
@@ -616,6 +675,7 @@ void ScreenPanel::receive(char type, const QByteArray &data)
       if (!m_view) {
         m_view = new ScreenView(QKeySequence::fromString(m_releaseKey->currentText(), QKeySequence::PortableText));
         m_view->setObjectName("remoteScreen");
+        m_view->configureGame(m_gameEdit->keySequence(), m_link.supportsRelativeMouse());
         m_view->setWindowTitle(tr("DeskConnect · %1").arg(m_devices->currentText()));
         connect(m_view, &ScreenView::dismissed, this, [this] { finish(tr("已结束查看")); });
         connect(m_view, &ScreenView::input, this, &ScreenPanel::sendInput);

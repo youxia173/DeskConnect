@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "common/Settings.h"
+#include "common/GameMouseKey.h"
+#include <QKeySequenceEdit>
 #include "gui/share/WebShare.h"
 #include "gui/share/ShareQuality.h"
 #include "gui/share/SystemAudio.h"
@@ -363,6 +365,90 @@ private Q_SLOTS:
     QTest::keyClick(&view, Qt::Key_F11);
     QVERIFY(view.isFullScreen());
   }
+  void gameShortcutSettings()
+  {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    Settings::setSettingsFile(temp.filePath("game.ini"));
+    ScreenPanel panel(nullptr);
+    auto *edit = panel.findChild<QKeySequenceEdit *>("gameMouseKey");
+    QVERIFY(edit);
+    QCOMPARE(edit->keySequence(), QKeySequence("Ctrl+Shift+F9"));
+    QSignalSpy changes(&panel, &ScreenPanel::gameShortcutChanged);
+    edit->setKeySequence(QKeySequence("Ctrl+F8"));
+    QCOMPARE(changes.size(), 1);
+    QCOMPARE(Settings::value(Settings::Gui::GameMouseKey).toString(), QString("Ctrl+F8"));
+    edit->setKeySequence(QKeySequence("Alt+Esc"));
+    QCOMPARE(edit->keySequence(), QKeySequence("Ctrl+F8"));
+    edit->setKeySequence(QKeySequence("Ctrl+Alt+P"));
+    QCOMPARE(edit->keySequence(), QKeySequence("Ctrl+F8"));
+    panel.crossGameChanged(true);
+    QVERIFY(!edit->isEnabled());
+    panel.reset();
+    QVERIFY(edit->isEnabled());
+    edit->clear();
+    QVERIFY(Settings::value(Settings::Gui::GameMouseKey).toString().isEmpty());
+  }
+
+  void gameMouse()
+  {
+    if (qApp->platformName() != "offscreen")
+      QSKIP("Synthetic pointer test only");
+    ScreenView view;
+    view.configureGame(QKeySequence("Ctrl+Shift+F9"), true);
+    view.show();
+    QTest::qWait(20);
+    QApplication::setActiveWindow(&view);
+    view.setFocus();
+    view.display(QImage(800, 450, QImage::Format_RGB32));
+    view.allowControl(true);
+    auto *control = view.findChild<QCheckBox *>();
+    QTRY_VERIFY(control->isChecked());
+    QSignalSpy spy(&view, &ScreenView::input);
+    const auto toggle = [&] { QTest::keyClick(&view, Qt::Key_F9, Qt::ControlModifier | Qt::ShiftModifier); };
+    const auto center = view.contentsRect().center();
+    const auto move = [&](QPoint pos) {
+      QMouseEvent e(QEvent::MouseMove, pos, view.mapToGlobal(pos), Qt::NoButton, Qt::RightButton, {});
+      QApplication::sendEvent(&view, &e);
+    };
+    toggle();
+    for (const auto &event : spy)
+      QVERIFY(event.at(1).toInt() != int(Qt::Key_F9));
+    move(center);
+    for (auto button : {Qt::RightButton, Qt::MiddleButton}) {
+      spy.clear();
+      QTest::mousePress(&view, button, {}, center);
+      move(center + QPoint(30, -7));
+      move(center + QPoint(30, -7));
+      move(center);
+      QTest::mouseRelease(&view, button, {}, center);
+      QCOMPARE(spy.size(), 4);
+      QCOMPARE(spy[0][0].toChar(), QChar('B'));
+      QCOMPARE(spy[1][0].toChar(), QChar('D'));
+      QCOMPARE(spy[1][1].toInt(), 30);
+      QCOMPARE(spy[1][2].toInt(), -7);
+      QCOMPARE(spy[2][0].toChar(), QChar('D'));
+      QCOMPARE(spy[2][1].toInt(), -30);
+      QCOMPARE(spy[2][2].toInt(), 7);
+      QCOMPARE(spy[3][0].toChar(), QChar('B'));
+    }
+    toggle();
+    move(center);
+    QCOMPARE(spy.last()[0].toChar(), QChar('M'));
+    toggle();
+    view.allowControl(false);
+    QCOMPARE(spy.last()[0].toChar(), QChar('R'));
+    QVERIFY(!control->isChecked());
+    view.allowControl(true);
+    control->click();
+    move(center);
+    QCOMPARE(spy.last()[0].toChar(), QChar('M'));
+    view.configureGame(QKeySequence("Ctrl+Shift+F9"), false);
+    toggle();
+    move(center);
+    QCOMPARE(spy.last()[0].toChar(), QChar('M'));
+  }
+
   void releaseShortcutAndFocus()
   {
     ScreenView view(QKeySequence::fromString("Ctrl+Shift+F10", QKeySequence::PortableText));
@@ -467,6 +553,20 @@ private Q_SLOTS:
     QVERIFY(job.result());
   }
 
+  void relativeInput()
+  {
+    ScreenInput input;
+    input.m_submit = [](INPUT &i) {
+      return i.type == INPUT_MOUSE && i.mi.dwFlags == MOUSEEVENTF_MOVE && i.mi.dx == -19 && i.mi.dy == 24;
+    };
+    QVERIFY(input.open());
+    input.apply('D', -19, 24, {});
+    QCOMPARE(input.stats().accepted, 1u);
+    input.apply('D', 0, 0, {});
+    input.apply('D', 200000, 0, {});
+    QCOMPARE(input.stats().rejected, 0u);
+  }
+
   void rejectedInput()
   {
     ScreenInput input;
@@ -564,6 +664,10 @@ private Q_SLOTS:
       QTest::mouseClick(viewer(), Qt::LeftButton, Qt::NoModifier, viewer()->contentsRect().center());
       QTRY_VERIFY(sender.m_input.stats().accepted >= accepted + 4);
       QVERIFY(sender.m_input.m_buttons.isEmpty());
+      receiver.sendInput('D', -7, 12);
+      QTRY_COMPARE(sender.m_relativeCount, 1u);
+      QCOMPARE(sender.m_relativeX, -7);
+      QCOMPARE(sender.m_relativeY, 12);
     }
 #endif
     sender.crossing(true);
@@ -600,6 +704,8 @@ private Q_SLOTS:
     QVERIFY(host.start(b, local, true));
     QVERIFY(viewer.start(a, other, false));
     QTRY_COMPARE_WITH_TIMEOUT(start.count(), 1, 6000);
+    QVERIFY(host.supportsRelativeMouse());
+    QVERIFY(viewer.supportsRelativeMouse());
     QVERIFY(host.supportsHighResolution());
     QVERIFY(viewer.supportsHighResolution());
     host.send('F', QByteArray(3000000, 'f'));

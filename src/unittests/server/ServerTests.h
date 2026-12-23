@@ -14,4 +14,5 @@ private Q_SLOTS:
   void KeyboardBroadcastInfo_alloc_stateAndSceens();
   void clientCloseQueuesMessageWithoutWaitingForPeer();
   void immediateEdgeReturn();
+  void gameShortcut();
 };

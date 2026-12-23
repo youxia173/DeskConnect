@@ -5,10 +5,13 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QLabel>
+#include <QCursor>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QWheelEvent>
+#include <algorithm>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -31,6 +34,9 @@ ScreenView::ScreenView(QKeySequence releaseKey)
   m_control->setFocusPolicy(Qt::NoFocus);
   m_control->setEnabled(false);
   layout->addWidget(m_control);
+  m_gameLabel = new QLabel;
+  m_gameLabel->setObjectName("gameMouseIndicator");
+  layout->addWidget(m_gameLabel);
   layout->addStretch();
   auto *full = new QPushButton(tr("全屏 · F11"));
   auto *stop = new QPushButton(tr("结束查看"));
@@ -43,8 +49,11 @@ ScreenView::ScreenView(QKeySequence releaseKey)
     m_autoPending = false;
     if (on)
       setFocus();
-    else
+    else {
+      setGameMouse(false);
       releaseInput();
+    }
+    m_gameLabel->setVisible(on && !m_gameKey.isEmpty());
 #ifdef Q_OS_WIN
     updateReleaseHotkey();
 #endif
@@ -78,6 +87,16 @@ void ScreenView::updateReleaseHotkey()
 bool ScreenView::nativeEvent(const QByteArray &type, void *message, qintptr *result)
 {
   auto *msg = static_cast<MSG *>(message);
+  if (m_rawMouse && m_gameMouse && msg->message == WM_INPUT && GET_RAWINPUT_CODE_WPARAM(msg->wParam) == RIM_INPUT) {
+    RAWINPUT raw{};
+    UINT size = sizeof(raw);
+    const auto bytes = GetRawInputData(reinterpret_cast<HRAWINPUT>(msg->lParam), RID_INPUT, &raw, &size,
+                                       sizeof(RAWINPUTHEADER));
+    if (bytes != UINT(-1) && bytes >= sizeof(RAWINPUTHEADER) + sizeof(RAWMOUSE) &&
+        raw.header.dwType == RIM_TYPEMOUSE && !(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE))
+      relativeMotion(raw.data.mouse.lLastX, raw.data.mouse.lLastY);
+    // Let Qt/DefWindowProc perform foreground WM_INPUT cleanup.
+  }
   if (msg->message == WM_HOTKEY && msg->wParam == releaseId && m_registered) {
     m_control->setChecked(false);
     if (result)
@@ -87,6 +106,86 @@ bool ScreenView::nativeEvent(const QByteArray &type, void *message, qintptr *res
   return QWidget::nativeEvent(type, message, result);
 }
 #endif
+
+ScreenView::~ScreenView()
+{
+  setGameMouse(false);
+}
+
+void ScreenView::configureGame(const QKeySequence &shortcut, bool supported)
+{
+  m_gameKey = shortcut;
+  m_gameSupported = supported;
+  m_gameLabel->setText(supported ? tr("游戏鼠标 · %1").arg(shortcut.toString(QKeySequence::NativeText))
+                                 : tr("游戏鼠标需更新对端"));
+  m_gameLabel->setVisible(m_control->isChecked() && !shortcut.isEmpty());
+}
+
+void ScreenView::setGameMouse(bool enabled)
+{
+  if (enabled == m_gameMouse)
+    return;
+  m_gameMouse = enabled;
+  if (enabled) {
+    m_moves = m_dx = m_dy = 0;
+    m_recenter.invalidate();
+    m_savedCursor = QCursor::pos();
+    m_lastMouse = mapFromGlobal(m_savedCursor);
+    if (QGuiApplication::platformName() != "offscreen") {
+      grabMouse(Qt::BlankCursor);
+      setCursor(Qt::BlankCursor);
+    }
+#ifdef Q_OS_WIN
+    if (QGuiApplication::platformName() == "windows") {
+      // Never steal another component's raw-input registration.
+      UINT count = 0;
+      if (GetRegisteredRawInputDevices(nullptr, &count, sizeof(RAWINPUTDEVICE)) != UINT(-1)) {
+        QList<RAWINPUTDEVICE> devices;
+        devices.resize(count);
+        const bool available = !count ||
+            (GetRegisteredRawInputDevices(devices.data(), &count, sizeof(RAWINPUTDEVICE)) != UINT(-1) &&
+             std::none_of(devices.cbegin(), devices.cend(), [](const auto &d) {
+               return d.usUsagePage == 1 && d.usUsage == 2;
+             }));
+        RAWINPUTDEVICE mouse{1, 2, 0, reinterpret_cast<HWND>(winId())};
+        m_rawMouse = available && RegisterRawInputDevices(&mouse, 1, sizeof(mouse));
+      }
+      qInfo() << "GameMouse viewer raw mouse" << m_rawMouse;
+    }
+#endif
+    m_gameLabel->setText(tr("游戏鼠标已开启 · %1 退出").arg(m_gameKey.toString(QKeySequence::NativeText)));
+    qInfo("GameMouse viewer on: relative motion only");
+  } else {
+#ifdef Q_OS_WIN
+    if (m_rawMouse) {
+      RAWINPUTDEVICE mouse{1, 2, RIDEV_REMOVE, nullptr};
+      if (!RegisterRawInputDevices(&mouse, 1, sizeof(mouse)))
+        qWarning() << "GameMouse: raw mouse cleanup failed" << GetLastError();
+      m_rawMouse = false;
+    }
+#endif
+    if (mouseGrabber() == this)
+      releaseMouse();
+    unsetCursor();
+    const auto platform = QGuiApplication::platformName();
+    if (isActiveWindow() && hasFocus() && (platform == "windows" || platform == "xcb"))
+      QCursor::setPos(m_savedCursor);
+    configureGame(m_gameKey, m_gameSupported);
+    qInfo() << "GameMouse viewer off: relative packets" << m_moves << "total" << m_dx << m_dy;
+  }
+}
+
+void ScreenView::relativeMotion(int dx, int dy)
+{
+  if (!m_gameMouse || !m_control->isChecked() || (!dx && !dy))
+    return;
+  dx = qBound(-32768, dx, 32767);
+  dy = qBound(-32768, dy, 32767);
+  ++m_moves;
+  m_dx += dx;
+  m_dy += dy;
+  Q_EMIT input('D', dx, dy);
+}
 
 void ScreenView::startIfAuthorized()
 {
@@ -180,13 +279,32 @@ bool ScreenView::event(QEvent *event)
   }
   if (type == QEvent::ShortcutOverride && m_control->isChecked()) {
     auto *key = static_cast<QKeyEvent *>(event);
-    if (key->keyCombination() == m_releaseKey[0]) {
+    if (key->keyCombination() == m_releaseKey[0] ||
+        (!m_gameKey.isEmpty() && key->keyCombination() == m_gameKey[0])) {
       event->accept();
       return true;
     }
   }
   if (type == QEvent::KeyPress || type == QEvent::KeyRelease) {
     auto *key = static_cast<QKeyEvent *>(event);
+    if (m_consumedKey && key->key() == m_consumedKey && (type == QEvent::KeyRelease || key->isAutoRepeat())) {
+      if (!key->isAutoRepeat())
+        m_consumedKey = 0;
+      return true;
+    }
+    if (type == QEvent::KeyPress && m_control->isChecked() && !m_gameKey.isEmpty() &&
+        key->keyCombination() == m_gameKey[0]) {
+      if (!key->isAutoRepeat()) {
+        m_consumedKey = key->key();
+        if (m_gameSupported) {
+          const bool enable = !m_gameMouse;
+          releaseInput();
+          if (m_control->isChecked() && isVisible())
+            setGameMouse(enable);
+        }
+      }
+      return true;
+    }
     if (type == QEvent::KeyPress && m_control->isChecked() && key->keyCombination() == m_releaseKey[0]) {
       m_control->setChecked(false);
       return true;
@@ -212,6 +330,36 @@ bool ScreenView::event(QEvent *event)
       m_control->isChecked() && !m_image.isNull()) {
     const auto pos = static_cast<QSinglePointEvent *>(event)->position().toPoint();
     const auto area = fit(m_image.size(), contentsRect());
+    if (m_gameMouse) {
+      if (type == QEvent::MouseMove) {
+        if (m_recenter.isValid()) {
+          // Ignore queued positions from before the warp. Never turn the recenter into camera motion.
+          if (m_recenter.elapsed() < 50 && (pos - m_lastMouse).manhattanLength() > 32)
+            return true;
+          m_recenter.invalidate();
+          m_lastMouse = pos;
+          return true;
+        }
+        const auto delta = pos - m_lastMouse;
+        m_lastMouse = pos;
+#ifdef Q_OS_WIN
+        if (!m_rawMouse)
+#endif
+          relativeMotion(delta.x(), delta.y());
+        const auto platform = QGuiApplication::platformName();
+        if ((platform == "windows" || platform == "xcb") && !area.isEmpty() &&
+            !area.adjusted(16, 16, -16, -16).contains(pos)) {
+          m_lastMouse = area.center();
+          m_recenter.start();
+          QCursor::setPos(mapToGlobal(m_lastMouse));
+        }
+      } else if (type == QEvent::Wheel) {
+        Q_EMIT input('W', static_cast<QWheelEvent *>(event)->angleDelta().y(), 0);
+      } else {
+        Q_EMIT input('B', int(static_cast<QMouseEvent *>(event)->button()), type != QEvent::MouseButtonRelease);
+      }
+      return true;
+    }
     if (area.isEmpty() || (!area.contains(pos) && !m_drag))
       return true;
     const auto pt = normalized(area, pos);

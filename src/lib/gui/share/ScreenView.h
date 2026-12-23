@@ -2,6 +2,7 @@
 #pragma once
 #include <QCheckBox>
 #include <QImage>
+#include <QElapsedTimer>
 #include <QKeySequence>
 #include <QWidget>
 
@@ -10,6 +11,8 @@ class ScreenView final : public QWidget
   Q_OBJECT
 public:
   explicit ScreenView(QKeySequence releaseKey = QKeySequence(Qt::ALT | Qt::Key_Escape));
+  ~ScreenView() override;
+  void configureGame(const QKeySequence &shortcut, bool supported);
   void display(const QImage &image);
   bool hasFrame() const
   {
@@ -34,12 +37,25 @@ protected:
   void closeEvent(QCloseEvent *) override;
 
 private:
+  void setGameMouse(bool enabled);
+  void relativeMotion(int dx, int dy);
+  QKeySequence m_gameKey;
+  class QLabel *m_gameLabel;
+  bool m_gameSupported = false;
+  bool m_gameMouse = false;
+  int m_consumedKey = 0;
+  QElapsedTimer m_recenter;
+  QPoint m_lastMouse;
+  QPoint m_savedCursor;
+  quint64 m_moves = 0;
+  qint64 m_dx = 0, m_dy = 0;
   void startIfAuthorized();
   bool m_autoPending = true;
   const QKeySequence m_releaseKey;
 #ifdef Q_OS_WIN
   void updateReleaseHotkey();
   bool m_registered = false;
+  bool m_rawMouse = false;
 #endif
   QString m_title;
   QImage m_image;

@@ -107,6 +107,11 @@ void Capture::configure()
   });
   connect(&buttons, &QDialogButtonBox::accepted, &dlg, [&] {
     Keys next{edit[0]->keySequence(), edit[1]->keySequence()};
+    const auto game = QKeySequence::fromString(Settings::value(Settings::Gui::GameMouseKey).toString());
+    if (!game.isEmpty() && (next[0] == game || next[1] == game)) {
+      QMessageBox::warning(&dlg, "DeskConnect", "该快捷键已用于游戏鼠标模式，请换一组。");
+      return;
+    }
     if (!next[0].isEmpty() && next[0] == next[1]) {
       QMessageBox::warning(&dlg, "DeskConnect", "截图和贴图不能使用同一个快捷键。");
       return;

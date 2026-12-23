@@ -6,6 +6,8 @@
 // Aggregate movement only. Input dispatch and the Windows desktop run on
 // different threads. Never retain coordinates, window titles or key data here.
 namespace mouseDiagnostics {
+inline std::atomic_uint relativeReceived{0}, relativeAccepted{0};
+inline std::atomic_llong relativeX{0}, relativeY{0};
 inline std::atomic_uint received{0};
 inline std::atomic_uint ignored{0};
 inline std::atomic_uint dispatched{0};

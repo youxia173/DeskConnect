@@ -16,16 +16,24 @@ class QDialog;
 
 class ScreenPanel final : public QWidget
 {
+  Q_OBJECT
 public:
   explicit ScreenPanel(QWidget *parent);
   ~ScreenPanel() override;
   void routes(const QByteArray &json);
   void crossing(bool active);
   void reset();
+  void crossGameChanged(bool enabled);
   static QImage decode(QByteArray data);
+
+Q_SIGNALS:
+  void gameShortcutChanged();
 
 private:
   friend class ScreenShareTests;
+  class QKeySequenceEdit *m_gameEdit;
+  QLabel *m_gameState;
+  bool m_crossGame = false;
 #ifdef Q_OS_WIN
   static QImage capturePrimaryDesktop();
   bool captionClick(WId target, QPoint position, bool down);
@@ -43,6 +51,8 @@ private:
   void trace(const QString &event);
   QTimer m_diagnostics;
   QElapsedTimer m_phase;
+  quint64 m_relativeCount = 0;
+  qint64 m_relativeX = 0, m_relativeY = 0;
   quint64 m_frames = 0, m_inputs = 0, m_blocked = 0, m_releases = 0;
   qint64 m_maxWork = 0, m_maxAck = 0;
   QJsonObject m_routes, m_route;

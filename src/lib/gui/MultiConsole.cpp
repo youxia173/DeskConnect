@@ -202,6 +202,8 @@ void MainWindow::setupConsole()
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
   auto *sharing = new ScreenPanel(tabs);
   tabs->addTab(sharing, tr("屏幕共享"));
+  connect(sharing, &ScreenPanel::gameShortcutChanged, &m_coreProcess, &CoreProcess::refreshGameMouseKey);
+  connect(&m_coreProcess, &CoreProcess::gameMouseChanged, sharing, &ScreenPanel::crossGameChanged);
   connect(&m_coreProcess, &CoreProcess::screenRoutes, sharing, &ScreenPanel::routes);
   connect(&m_coreProcess, &CoreProcess::connectionStateChanged, sharing, [sharing](ConnectionState state) {
     if (state != ConnectionState::Connected)

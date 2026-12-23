@@ -116,6 +116,8 @@ void Screen::disable()
   assert(m_enabled);
 
   if (!m_isPrimary && m_entered) {
+    // A disconnect can occur between a button press and the first relative motion.
+    releaseMouseButtons();
     leave();
   } else if (m_isPrimary && !m_entered) {
     enter(0);
@@ -259,11 +261,15 @@ void Screen::keyUp(KeyID, KeyModifierMask, KeyButton button)
 
 void Screen::mouseDown(ButtonID button)
 {
+  if (button >= kButtonLeft && button <= kButtonExtra1)
+    m_heldButtons |= 1u << button;
   m_screen->fakeMouseButton(button, true);
 }
 
 void Screen::mouseUp(ButtonID button)
 {
+  if (button >= kButtonLeft && button <= kButtonExtra1)
+    m_heldButtons &= ~(1u << button);
   m_screen->fakeMouseButton(button, false);
 }
 
@@ -276,6 +282,7 @@ void Screen::mouseMove(int32_t x, int32_t y)
 void Screen::mouseRelativeMove(int32_t dx, int32_t dy) const
 {
   assert(!m_isPrimary);
+  m_usedRelative = true;
   m_screen->fakeMouseRelativeMove(dx, dy);
 }
 
@@ -471,8 +478,20 @@ void Screen::leavePrimary()
   m_screen->updateKeyState();
 }
 
+void Screen::releaseMouseButtons()
+{
+  for (ButtonID i = kButtonLeft; i <= kButtonExtra1; ++i)
+    if (m_heldButtons & (1u << i))
+      m_screen->fakeMouseButton(i, false);
+  m_heldButtons = 0;
+}
+
 void Screen::leaveSecondary()
 {
+  if (m_usedRelative)
+    releaseMouseButtons();
+  m_heldButtons = 0;
+  m_usedRelative = false;
   // release any keys we think are still down
   m_screen->fakeAllKeysUp();
 }

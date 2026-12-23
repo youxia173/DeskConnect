@@ -803,6 +803,9 @@ void ServerProxy::mouseRelativeMove()
   int16_t dx;
   int16_t dy;
   ProtocolUtil::readf(m_stream, kMsgDMouseRelMove + 4, &dx, &dy);
+#ifdef _WIN32
+  ++mouseDiagnostics::relativeReceived;
+#endif
 
   // note if we should ignore the move
   ignore = m_ignoreMouse;

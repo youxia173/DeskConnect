@@ -169,6 +169,8 @@ void ScreenInput::apply(char type, int a, int b, const QRect &geometry)
     else
       held.remove(a);
   }
+  if (type == 'D' && ((a == 0 && b == 0) || a < -32768 || a > 32767 || b < -32768 || b > 32767))
+    return;
   if (type == 'M' && (geometry.isEmpty() || a < 0 || a > 65535 || b < 0 || b > 65535))
     return;
 #ifdef DC_SHARE_PORTAL
@@ -193,6 +195,10 @@ void ScreenInput::apply(char type, int a, int b, const QRect &geometry)
     input.ki.wVk = WORD(vk);
     input.ki.wScan = WORD(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
     input.ki.dwFlags = (down ? 0 : KEYEVENTF_KEYUP) | ((vk >= VK_PRIOR && vk <= VK_DELETE) ? KEYEVENTF_EXTENDEDKEY : 0);
+  } else if (type == 'D') {
+    input.mi.dwFlags = MOUSEEVENTF_MOVE;
+    input.mi.dx = a;
+    input.mi.dy = b;
   } else if (type == 'M') {
     // The shared display is the primary monitor. Leave the physical seam to the core.
     input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
@@ -230,6 +236,8 @@ void ScreenInput::apply(char type, int a, int b, const QRect &geometry)
     const auto code = sym ? XKeysymToKeycode(d, sym) : 0;
     if (code)
       XTestFakeKeyEvent(d, code, down, CurrentTime);
+  } else if (type == 'D') {
+    XTestFakeRelativeMotionEvent(d, a, b, CurrentTime);
   } else if (type == 'M') {
     const auto scale = QGuiApplication::primaryScreen()->devicePixelRatio();
     XTestFakeMotionEvent(

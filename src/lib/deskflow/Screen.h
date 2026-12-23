@@ -288,6 +288,7 @@ protected:
   void enterPrimary() const;
   void enterSecondary(KeyModifierMask toggleMask) const;
   void leavePrimary();
+  void releaseMouseButtons();
   void leaveSecondary();
 
 private:
@@ -302,6 +303,8 @@ private:
 
   // true if the cursor is on this screen
   bool m_entered = false;
+  unsigned m_heldButtons = 0;
+  mutable bool m_usedRelative = false;
 
   // note toggle keys that toggles on up/down (false) or on
   // transition (true)

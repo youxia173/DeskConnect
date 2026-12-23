@@ -35,6 +35,7 @@ class CoreProcess : public QObject
   Q_OBJECT
 
 public:
+  void refreshGameMouseKey();
   void peerPort(int port);
   enum class Error
   {
@@ -100,6 +101,7 @@ Q_SIGNALS:
   void peerBind(const QString &address);
   void screenRoutes(const QByteArray &routes);
   void peerRoster(const QByteArray &roster);
+  void gameMouseChanged(bool active);
   void inputFocus(const QString &name);
   void connectedClientsChanged(const QStringList &clients);
   void fileTransferStatus(const QString &status, const QString &detail);

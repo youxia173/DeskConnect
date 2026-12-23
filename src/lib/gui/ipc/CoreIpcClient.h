@@ -17,6 +17,7 @@ class CoreIpcClient : public IpcClient
   Q_OBJECT
 
 public:
+  void gameMouseKey(const QString &key) { sendMessage("gameMouseKey=" + key); }
   void peerPort(int port)
   {
     sendMessage(QStringLiteral("peerPort=%1").arg(port));

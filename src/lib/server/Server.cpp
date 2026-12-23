@@ -7,6 +7,7 @@
  */
 
 #include "server/Server.h"
+#include "common/GameMouseKey.h"
 #include "net/SecureSocket.h"
 #include <QUuid>
 
@@ -471,6 +472,8 @@ bool Server::isLockedToScreenServer() const
 
 bool Server::isLockedToScreen() const
 {
+  if (m_gameMouse)
+    return true;
   if (m_disableLockToScreen) {
     return false;
   }
@@ -551,6 +554,8 @@ void Server::switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forSc
   // stop waiting to switch
   stopSwitch();
 
+  if (m_gameMouse && m_active == dst && !forScreensaver)
+    return;
   // record new position
   m_x = x;
   m_y = y;
@@ -601,6 +606,8 @@ void Server::switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forSc
     }
 #endif
 
+    setGameMouse(false);
+    m_gameKey = 0;
     // cut over
     m_active = dst;
     ipcSendToClient("inputFocus", QString::fromStdString(getName(dst)));
@@ -1175,7 +1182,7 @@ uint32_t Server::getCorner(const BaseClientProxy *client, int32_t x, int32_t y, 
 
 void Server::stopRelativeMoves()
 {
-  if (m_relativeMoves && m_active != m_primaryClient) {
+  if (!m_gameMouse && m_relativeMoves && m_active != m_primaryClient) {
     // warp to the center of the active client so we know where we are
     int32_t ax;
     int32_t ay;
@@ -1602,6 +1609,7 @@ void Server::handleKeyboardBroadcastEvent(const Event &event)
 {
   const auto *info = static_cast<KeyboardBroadcastInfo *>(event.getData());
 
+  setGameMouse(false);
   // choose new state
   bool newState;
   switch (info->m_state) {
@@ -1633,6 +1641,11 @@ void Server::handleKeyboardBroadcastEvent(const Event &event)
 void Server::handleLockCursorToScreenEvent(const Event &event)
 {
   const auto *info = static_cast<LockCursorToScreenInfo *>(event.getData());
+  if (m_gameMouse) {
+    setGameMouse(false);
+    if (info->m_state == LockCursorToScreenInfo::kToggle)
+      return;
+  }
 
   // choose new state
   bool newState;
@@ -1858,11 +1871,42 @@ void Server::onScreensaver(bool activated)
   }
 }
 
+void Server::setGameMouse(bool active)
+{
+  if (active == m_gameMouse)
+    return;
+  // Independent of Scroll Lock and the user's persistent relative-movement preference.
+  stopSwitch();
+  m_gameMouse = active;
+  m_xDelta = m_yDelta = m_xDelta2 = m_yDelta2 = 0;
+  if (active) {
+    m_gameMoves = 0;
+    m_gameDx = m_gameDy = 0;
+    LOG_INFO("GameMouse cross-screen on: relative DMRM, edge switching suspended");
+  } else {
+    LOG_INFO("GameMouse cross-screen off: DMRM=%llu total=(%lld,%lld)",
+             (unsigned long long)m_gameMoves, (long long)m_gameDx, (long long)m_gameDy);
+  }
+  ipcSendToClient("gameMouse", active ? "1" : "0");
+}
+
 void Server::onKeyDown(KeyID id, KeyModifierMask mask, KeyButton button, const std::string &lang, const char *screens)
 {
   LOG_VERBOSE("onKeyDown id=%d mask=0x%04x button=0x%04x lang=%s", id, mask, button, lang.c_str());
   assert(m_active != nullptr);
 
+  if (m_active != m_primaryClient && !m_keyboardBroadcasting && IKeyState::KeyInfo::isDefault(screens)) {
+    const auto chord = m_gameMouse ? m_gameChord : gameMouse::shortcut.load();
+    if (chord && gameMouse::encode(id, mask) == chord) {
+      if (!m_gameKey) {
+        m_gameButton = button;
+        m_gameKey = id;
+        m_gameChord = chord;
+        setGameMouse(!m_gameMouse);
+      }
+      return;
+    }
+  }
   // relay
   if (!m_keyboardBroadcasting && IKeyState::KeyInfo::isDefault(screens)) {
     m_active->keyDown(id, mask, button, lang);
@@ -1886,6 +1930,10 @@ void Server::onKeyUp(KeyID id, KeyModifierMask mask, KeyButton button, const cha
   LOG_VERBOSE("onKeyUp id=%d mask=0x%04x button=0x%04x", id, mask, button);
   assert(m_active != nullptr);
 
+  if (m_gameKey && (m_gameButton ? button == m_gameButton : id == m_gameKey)) {
+    m_gameKey = 0;
+    return;
+  }
   // relay
   if (!m_keyboardBroadcasting && IKeyState::KeyInfo::isDefault(screens)) {
     m_active->keyUp(id, mask, button);
@@ -1913,7 +1961,8 @@ void Server::onKeyRepeat(KeyID id, KeyModifierMask mask, int32_t count, KeyButto
   assert(m_active != nullptr);
 
   // relay
-  m_active->keyRepeat(id, mask, count, button, lang);
+  if (!m_gameKey || (m_gameButton ? button != m_gameButton : id != m_gameKey))
+    m_active->keyRepeat(id, mask, count, button, lang);
 }
 
 void Server::onMouseDown(ButtonID id)
@@ -2061,7 +2110,12 @@ void Server::onMouseMoveSecondary(int32_t dx, int32_t dy)
   // the mouse isn't actually moving because we're expecting some
   // program on the secondary screen to warp the mouse on us, so we
   // have no idea where it really is.
-  if (m_relativeMoves && isLockedToScreenServer()) {
+  if (m_gameMouse || (m_relativeMoves && isLockedToScreenServer())) {
+    if (m_gameMouse) {
+      ++m_gameMoves;
+      m_gameDx += dx;
+      m_gameDy += dy;
+    }
     LOG_VERBOSE("relative move on %s by %d,%d", getName(m_active).c_str(), dx, dy);
     m_active->mouseRelativeMove(dx, dy);
     return;
@@ -2398,6 +2452,8 @@ void Server::forceLeaveClient(const BaseClientProxy *client)
     );
 
     // cut over
+    setGameMouse(false);
+    m_gameKey = 0;
     m_active = m_primaryClient;
 
     ipcSendToClient("inputFocus", QString::fromStdString(getName(m_primaryClient)));

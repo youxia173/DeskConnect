@@ -492,6 +492,13 @@ private:
   bool m_switchTwoTapArmed = false;
 
   // relative mouse move option
+  void setGameMouse(bool active);
+  bool m_gameMouse = false;
+  unsigned m_gameChord = 0;
+  KeyButton m_gameButton = 0;
+  KeyID m_gameKey = 0;
+  uint64_t m_gameMoves = 0;
+  int64_t m_gameDx = 0, m_gameDy = 0;
   bool m_relativeMoves = false;
 
   // flag whether or not we have broadcasting enabled and the screens to

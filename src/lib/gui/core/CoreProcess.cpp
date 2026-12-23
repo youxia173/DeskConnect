@@ -563,6 +563,7 @@ void CoreProcess::start(std::optional<ProcessMode> processModeOption)
           connect(m_coreIpcClient, &ipc::CoreIpcClient::connected, this, [this] {
             if (m_mode == Settings::CoreMode::Client)
               peerPort(-1);
+            refreshGameMouseKey();
             qDebug("connected to core ipc server");
           });
           connect(m_coreIpcClient, &ipc::CoreIpcClient::connectionFailed, this, [this] {
@@ -758,6 +759,12 @@ void CoreProcess::fileTransferFullSpeed()
   m_coreIpcClient->fileTransferFullSpeed();
 }
 
+void CoreProcess::refreshGameMouseKey()
+{
+  if (m_coreIpcClient && m_coreIpcClient->isConnected())
+    m_coreIpcClient->gameMouseKey(Settings::value(Settings::Gui::GameMouseKey).toString());
+}
+
 void CoreProcess::peerPort(int port)
 {
   if (m_coreIpcClient && m_coreIpcClient->isConnected())
@@ -781,6 +788,8 @@ void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString
     Q_EMIT screenRoutes(QByteArray::fromBase64(args.toLatin1(), QByteArray::Base64UrlEncoding));
   } else if (command == "peerRoster") {
     Q_EMIT peerRoster(QByteArray::fromBase64(args.toLatin1(), QByteArray::Base64UrlEncoding));
+  } else if (command == "gameMouse") {
+    Q_EMIT gameMouseChanged(args == "1");
   } else if (command == "inputFocus") {
     Q_EMIT inputFocus(args);
   } else if (command == "connectedClients") {

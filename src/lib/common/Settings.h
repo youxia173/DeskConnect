@@ -107,6 +107,7 @@ public:
     inline static const auto ShowVersionInTitle = QStringLiteral("gui/showVersionInTitle");
     inline static const auto IgnoreMissingKeyboardLayouts = QStringLiteral("gui/ignoreMissingKeyboardLayouts");
     //! UI theme: "neon" (default), "light" or "dark"
+    inline static const auto GameMouseKey = QStringLiteral("gui/gameMouseKey");
     inline static const auto ScreenReleaseKey = QStringLiteral("gui/screenReleaseKey");
     inline static const auto Theme = QStringLiteral("gui/theme");
     //! Windows Explorer: add "Send with DeskConnect" for files.
@@ -347,6 +348,7 @@ private:
     , Gui::ShownServerFirstStartMessage
     , Gui::ShowVersionInTitle
     , Gui::IgnoreMissingKeyboardLayouts
+    , Gui::GameMouseKey
     , Gui::ScreenReleaseKey
     , Gui::Theme
     , Gui::ShellSendMenu

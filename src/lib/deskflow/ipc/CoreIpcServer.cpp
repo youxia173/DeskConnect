@@ -8,6 +8,8 @@
 
 #include "base/Log.h"
 #include "common/Constants.h"
+#include "common/GameMouseKey.h"
+#include "common/Settings.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -22,6 +24,7 @@ CoreIpcServer::CoreIpcServer(QObject *parent) : IpcServer(parent, kCoreIpcName, 
 {
   assert(s_instance == nullptr);
   s_instance = this;
+  gameMouse::shortcut = gameMouse::parse(Settings::value(Settings::Gui::GameMouseKey).toString());
 }
 
 CoreIpcServer &CoreIpcServer::instance()
@@ -37,6 +40,10 @@ void CoreIpcServer::processCommand(QLocalSocket *clientSocket, const QString &co
     writeToClientSocket(clientSocket, QStringLiteral("ok"));
     broadcastCommand(QStringLiteral("bye"));
     Q_EMIT stopProcessRequested();
+    return;
+  }
+  if (command == "gameMouseKey") {
+    gameMouse::shortcut = gameMouse::parse(parts.value(1));
     return;
   }
   if (command == "peerPort") {
