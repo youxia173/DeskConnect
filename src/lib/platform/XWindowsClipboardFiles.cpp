@@ -12,6 +12,8 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <atomic>
+#include <chrono>
+#include <set>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -41,6 +43,11 @@ struct XWindowsClipboardFiles::State
   bool published = false;
   bool fetched = false;
   bool completed = false;
+  std::shared_ptr<deskflow::ClipboardCache> cache;
+  size_t readers = 0;
+  size_t contentCount = 0;
+  std::set<std::string> readToEnd;
+  std::chrono::steady_clock::time_point lastClose{};
   std::mutex contentMutex;
   std::condition_variable contentReady;
   std::map<std::string, std::string> roots;
@@ -93,6 +100,16 @@ struct XWindowsClipboardFiles::State
     if (entry->second.name.empty() || entry->second.name.back() == '/') return -EISDIR;
     // Opening for metadata or preview must not download anything.
     info->direct_io = 1;
+    std::lock_guard lock(s.contentMutex);
+    ++s.readers;
+    return 0;
+  }
+  static int releaseFile(const char *, struct fuse_file_info *)
+  {
+    auto &s = current();
+    std::lock_guard lock(s.contentMutex);
+    --s.readers;
+    s.lastClose = std::chrono::steady_clock::now();
     return 0;
   }
   static int readFile(const char *path, char *buffer, size_t count, off_t offset, struct fuse_file_info *)
@@ -123,6 +140,10 @@ struct XWindowsClipboardFiles::State
     const auto error = errno;
     ::close(fd);
     if (result < 0) return -error;
+    if (result > 0 && static_cast<uint64_t>(offset) + result >= entry->second.size) {
+      std::lock_guard guard(s.contentMutex);
+      s.readToEnd.insert(relative);
+    }
     return result == 0 ? -EIO : static_cast<int>(result);
   }
   void run()
@@ -135,6 +156,7 @@ struct XWindowsClipboardFiles::State
       ops.getattr = attributes;
       ops.readdir = directory;
       ops.open = openFile;
+      ops.release = releaseFile;
       ops.read = readFile;
       char name[] = "deskconnect-clipboard";
       char option[] = "-o";
@@ -254,6 +276,7 @@ void XWindowsClipboardFiles::poll()
       if (!state->children.contains(parent) || !state->entries.emplace("/" + relative, entry).second) { valid = false; break; }
       state->children[parent].push_back(name);
       if (directory) state->children["/" + relative] = {};
+      else if (entry.size) ++state->contentCount;
       if (parent == "/") state->rootNames.push_back(name);
     }
     const auto runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
@@ -298,17 +321,32 @@ void XWindowsClipboardFiles::poll()
     state->fetched = true;
     LOG_INFO("X11 clipboard content read: starting normal file transfer");
     const auto pull = state->pull;
-    std::vector<std::string> roots;
-    try { if (pull) roots = pull(); } catch (...) { roots.clear(); }
+    deskflow::ClipboardPaste paste;
+    try { if (pull) paste = pull(); } catch (...) { paste = {}; }
     if (state->cancelled) return;
     {
       std::lock_guard lock(state->contentMutex);
-      for (const auto &root : roots) {
+      state->cache = std::move(paste.cache);
+      for (const auto &root : paste.paths) {
         state->roots[QFileInfo(QString::fromStdString(root)).fileName().toStdString()] = root;
       }
       state->completed = true;
     }
     state->contentReady.notify_all();
+  }
+  // FUSE reports file closes, not a directory-wide paste completion. Keep the
+  // mount and offer alive, but retire the backing files after readers release.
+  if (state->completed) {
+    std::lock_guard lock(state->contentMutex);
+    const auto grace = std::chrono::seconds(state->readToEnd.size() == state->contentCount ? 3 : 60);
+    if (!state->readers && std::chrono::steady_clock::now() - state->lastClose >= grace) {
+      state->completed = false;
+      state->fetched = false;
+      state->readRequested = false;
+      state->roots.clear();
+      state->readToEnd.clear();
+      state->cache.reset();
+    }
   }
 #endif
   if (!state->cancelled) schedule();

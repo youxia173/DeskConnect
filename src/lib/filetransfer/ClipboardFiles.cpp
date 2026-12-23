@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
 #include "filetransfer/ClipboardFiles.h"
+#include "filetransfer/ClipboardCache.h"
+#include <utility>
 #include "filetransfer/FileTransfer.h"
 #include "base/Event.h"
 #include "base/IEventQueue.h"
@@ -31,7 +33,7 @@ struct ClipboardFiles::Pull
   bool started = false;
   bool done = false;
   bool success = false;
-  std::vector<std::string> paths;
+  ClipboardPaste paste;
   std::chrono::steady_clock::time_point activity = std::chrono::steady_clock::now();
 };
 
@@ -89,6 +91,7 @@ ClipboardFiles::ClipboardFiles(IEventQueue *events, IPlatformScreen *screen, Sen
     : m_events(events), m_screen(screen), m_control(std::move(control)), m_files(std::move(files)),
       m_cancelSend(std::move(cancelSend)), m_cancelReceive(std::move(cancelReceive))
 {
+  ClipboardCache::sweepOnce();
   m_control = [send = std::move(m_control)](const std::string &message) {
     try {
       send(message);
@@ -112,6 +115,22 @@ void ClipboardFiles::control(const char *operation, const std::string &id)
   m_control(QJsonDocument(object).toJson(QJsonDocument::Compact).toStdString());
 }
 
+void ClipboardFiles::invalidatePull()
+{
+  if (!m_pull) return;
+  if (m_pull->waiting && !m_pull->done) {
+    // Copying again can arrive while the previous manifest is still being
+    // assembled. Stop the sender and retire only this peer's clipboard data.
+    control("cancel", m_pull->id);
+    if (waiting() && m_pendingPasteId.empty()) {
+      m_discardChunks = true;
+      if (m_cancelReceive) m_cancelReceive();
+    }
+  }
+  m_pull->valid = false;
+  m_pull.reset();
+}
+
 void ClipboardFiles::announce(const std::string &paths, bool force)
 {
   if (!force && paths == m_localPaths && !m_pull) {
@@ -120,10 +139,7 @@ void ClipboardFiles::announce(const std::string &paths, bool force)
   clearListing();
   m_localPaths = paths;
   m_localId = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
-  if (m_pull) {
-    m_pull->valid = false;
-    m_pull.reset();
-  }
+  invalidatePull();
   QJsonArray names;
   for (const auto &path : pathsFromClipboardData(paths)) {
     const QFileInfo info(QString::fromStdString(path));
@@ -167,6 +183,10 @@ void ClipboardFiles::handle(const std::string &message)
   if (id.empty() || id.size() > 64) {
     return;
   }
+  // The offer can be replaced during asynchronous manifest preparation.
+  // Keep "begin" independent of m_pull so a late DDRG never becomes a download.
+  if (operation == "begin") m_pendingPasteId = id;
+  if (operation == "error" && m_pendingPasteId == id) m_pendingPasteId.clear();
   if (operation == "cancel" && id == m_sendingId) {
     if (m_cancelSend) {
       m_cancelSend();
@@ -234,15 +254,12 @@ void ClipboardFiles::handle(const std::string &message)
     if (m_pull && m_pull->id == id) {
       return;
     }
-    if (m_pull) {
-      m_pull->valid = false;
-    }
+    invalidatePull();
     clearListing();
     m_localPaths.clear();
     m_localId.clear();
     const auto names = object.value("names").toArray();
     if (names.isEmpty()) {
-      m_pull.reset();
       m_screen->clearDelayedFilePaste();
       return;
     }
@@ -264,22 +281,17 @@ void ClipboardFiles::handle(const std::string &message)
     // Captures deliberately exclude this: disconnect/new copy can destroy the
     // protocol owner during native clipboard rendering and nested dispatch.
     m_screen->prepareDelayedFilePaste([pull, send, events, cancelReceive]() {
-      if (!pull->valid || !isFileTransferEnabled()) {
-        return std::vector<std::string>{};
-      }
-      if (pull->done && pull->success) {
-        return pull->paths;
-      }
-      if (pull->waiting) {
-        return std::vector<std::string>{};
-      }
+      if (!pull->valid || !isFileTransferEnabled() || pull->waiting) return ClipboardPaste{};
+      // The platform owns the temporary files until its readers finish. A
+      // subsequent paste can request fresh contents using the same offer.
+      pull->success = false;
       pull->waiting = true;
       pull->done = false;
       pull->started = false;
       pull->activity = std::chrono::steady_clock::now();
       QJsonObject request{{"v", 1}, {"op", "request"}, {"id", QString::fromStdString(pull->id)}};
       send(QJsonDocument(request).toJson(QJsonDocument::Compact).toStdString());
-      const auto paths = wait(events, pull);
+      auto paste = wait(events, pull);
       if (pull->valid && !pull->success) {
         if (cancelReceive) {
           cancelReceive();
@@ -287,7 +299,7 @@ void ClipboardFiles::handle(const std::string &message)
         QJsonObject cancel{{"v", 1}, {"op", "cancel"}, {"id", QString::fromStdString(pull->id)}};
         send(QJsonDocument(cancel).toJson(QJsonDocument::Compact).toStdString());
       }
-      return paths;
+      return paste;
     }, [pull, send, events]() {
       if (!pull->valid || !isFileTransferEnabled() || pull->listing) return std::vector<FileOffer>{};
       if (pull->listed) return pull->entries;
@@ -320,7 +332,7 @@ void ClipboardFiles::handle(const std::string &message)
   }
 }
 
-std::vector<std::string> ClipboardFiles::wait(IEventQueue *events, const std::shared_ptr<Pull> &pull)
+ClipboardPaste ClipboardFiles::wait(IEventQueue *events, const std::shared_ptr<Pull> &pull)
 {
   // This runs on the core event thread. Continue dispatching socket, input,
   // keepalive and cancel events while the native paste waits for real paths.
@@ -347,7 +359,19 @@ std::vector<std::string> ClipboardFiles::wait(IEventQueue *events, const std::sh
     ipcSendToClient(QStringLiteral("fileTransfer"), QStringLiteral("error|clipboard paste failed or cancelled"));
     return {};
   }
-  return pull->paths;
+  return std::move(pull->paste);
+}
+
+ClipboardFiles::Manifest ClipboardFiles::consumeManifest()
+{
+  m_discardChunks = false;
+  const auto id = std::exchange(m_pendingPasteId, {});
+  if (id.empty()) return Manifest::Direct;
+  if (waiting() && m_pull->id == id) return Manifest::Paste;
+  m_discardChunks = true;
+  control("cancel", id);
+  LOG_INFO("clipboard files: discarded late manifest for a replaced or cancelled offer");
+  return Manifest::Obsolete;
 }
 
 bool ClipboardFiles::waiting() const
@@ -360,11 +384,11 @@ void ClipboardFiles::progress()
     m_pull->activity = std::chrono::steady_clock::now();
   }
 }
-void ClipboardFiles::received(const std::vector<std::string> &paths)
+void ClipboardFiles::received(ClipboardPaste paste)
 {
   if (waiting()) {
-    m_pull->paths = paths;
-    m_pull->success = !paths.empty();
+    m_pull->success = !paste.paths.empty();
+    m_pull->paste = std::move(paste);
     m_pull->done = true;
   }
 }

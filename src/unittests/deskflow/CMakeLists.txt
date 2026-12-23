@@ -13,6 +13,11 @@ create_test(
   WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 )
 
+# Qt moc does not always see the compiler's implicit _WIN32 definition.
+if(WIN32)
+  target_compile_definitions(TransferTests PRIVATE DESKCONNECT_TEST_WINDOWS_PASTE)
+endif()
+
 create_test(
   NAME ClipboardTests
   DEPENDS app

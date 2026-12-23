@@ -15,7 +15,7 @@ class EventQueueTimer;
 class XWindowsClipboardFiles
 {
 public:
-  using Pull = std::function<std::vector<std::string>()>;
+  using Pull = deskflow::PastePull;
   using List = std::function<std::vector<deskflow::FileOffer>()>;
   using Publish = std::function<void(const std::vector<std::string> &)>;
   XWindowsClipboardFiles(IEventQueue *events, Pull pull, List list, Publish publish);

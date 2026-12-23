@@ -38,7 +38,7 @@ private Q_SLOTS:
     std::vector<std::string> published;
     auto files = std::make_unique<XWindowsClipboardFiles>(&events, [&] {
       ++pulls;
-      return std::vector<std::string>{cache.filePath("original").toStdString()};
+      return deskflow::ClipboardPaste{{cache.filePath("original").toStdString()}, {}};
     }, [] {
       return std::vector<deskflow::FileOffer>{{"original/", 0, {}},
           {"original/empty/", 0, {}}, {"original/report.txt", 7, {}}};
@@ -83,6 +83,18 @@ private Q_SLOTS:
     QCOMPARE(again.readAll(), QByteArray("payload"));
     QCOMPARE(pulls, 1);
     again.close();
+    // Pump the idle timer after FUSE release, then paste the same offer again.
+    QElapsedTimer idle;
+    idle.start();
+    QVERIFY(pumpUntil([&] { return idle.elapsed() > 3500; }));
+    auto repaste = std::async(std::launch::async, [root] {
+      QFile file(root + "/report.txt");
+      return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    });
+    const bool repeated = pumpUntil([&] { return repaste.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready; });
+    if (!repeated) files.reset();
+    QCOMPARE(repaste.get(), QByteArray("payload"));
+    QCOMPARE(pulls, 2);
     files.reset();
     QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(root), 5000);
 
@@ -92,7 +104,7 @@ private Q_SLOTS:
     pulls = 0;
     files = std::make_unique<XWindowsClipboardFiles>(&events, [&] {
       ++pulls;
-      return std::vector<std::string>{};
+      return deskflow::ClipboardPaste{};
     }, [] {
       return std::vector<deskflow::FileOffer>{{"pending.txt", 7, {}}};
     }, [&](const auto &paths) { published = paths; });

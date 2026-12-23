@@ -981,7 +981,7 @@ void ServerProxy::setOptions()
             m_fileSend.cancel(false);
           },
           [this]() {
-            m_fileReceive.reset();
+            if (m_fileReceive.isClipboardPaste()) m_fileReceive.reset();
           });
       const std::string hello = R"({"v":1,"op":"hello"})";
       ProtocolUtil::writef(m_stream, kMsgDFileOffer, static_cast<uint16_t>(0), &hello);
@@ -1174,7 +1174,7 @@ void ServerProxy::fileOfferReceived()
     }
     const bool wasWaiting = m_clipboardFiles->waiting();
     m_clipboardFiles->handle(info);
-    if (wasWaiting && !m_clipboardFiles->waiting()) {
+    if (wasWaiting && !m_clipboardFiles->waiting() && m_fileReceive.isClipboardPaste()) {
       m_fileReceive.reset();
     }
   }
@@ -1191,6 +1191,9 @@ void ServerProxy::dragInfoReceived()
   if (!deskflow::isFileTransferEnabled()) {
     return;
   }
+  using Manifest = deskflow::ClipboardFiles::Manifest;
+  const auto kind = m_clipboardFiles ? m_clipboardFiles->consumeManifest() : Manifest::Direct;
+  if (kind == Manifest::Obsolete) return;
   auto names = deskflow::decodeDragInfo(info);
   if (names.empty() || (fileCount != 0 && names.size() != fileCount)) {
     return;
@@ -1208,7 +1211,7 @@ void ServerProxy::dragInfoReceived()
     m_recvProgress.reset();
     const bool started = m_fileReceive.begin(names, deskflow::maxTransferBytes(), [this](const deskflow::TransferProgressInfo &info) {
       m_recvProgress.report(info);
-    }, m_clipboardFiles && m_clipboardFiles->waiting());
+    }, kind == Manifest::Paste);
     if (!started && m_clipboardFiles) {
       m_clipboardFiles->failed();
     }
@@ -1234,6 +1237,7 @@ void ServerProxy::fileChunkReceived()
   if (!deskflow::isFileTransferEnabled()) {
     return;
   }
+  if (m_clipboardFiles && m_clipboardFiles->discarding()) return;
   if (!m_fileReceive.isActive()) {
     LOG_WARN("file chunk from server without drag info");
     return;
@@ -1244,8 +1248,8 @@ void ServerProxy::fileChunkReceived()
 
   const auto state = m_fileReceive.onChunk(mark, data, deskflow::maxTransferBytes());
   if (state == TransferState::Finished) {
-    if (m_clipboardFiles && m_clipboardFiles->waiting()) {
-      m_clipboardFiles->received(m_fileReceive.receivedPaths());
+    if (m_fileReceive.isClipboardPaste()) {
+      if (m_clipboardFiles) m_clipboardFiles->received(m_fileReceive.takePaste());
     } else {
       applyReceivedFiles(m_fileReceive.receivedPaths());
     }

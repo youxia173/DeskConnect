@@ -89,7 +89,7 @@ public:
   fetch remote files and return absolute local paths. listFiles reads metadata only.
   Default: no-op on platforms without delayed file clipboard support.
   */
-  virtual void prepareDelayedFilePaste(std::function<std::vector<std::string>()> pullFiles,
+  virtual void prepareDelayedFilePaste(deskflow::PastePull pullFiles,
       std::function<std::vector<deskflow::FileOffer>()> listFiles)
   {
     (void)pullFiles;

@@ -11,6 +11,8 @@
 #include "filetransfer/FileReceiveSession.h"
 #include "filetransfer/ReceiveDirectory.h"
 #include "filetransfer/ClipboardFiles.h"
+#include "filetransfer/ClipboardCache.h"
+#include <QStandardPaths>
 #include "io/IStream.h"
 #include "io/StreamBuffer.h"
 #include "net/ISocketMultiplexerJob.h"
@@ -34,7 +36,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
-#ifdef _WIN32
+#ifdef DESKCONNECT_TEST_WINDOWS_PASTE
 #include "platform/MSWindowsFileDataObject.h"
 #include <shlobj.h>
 #endif
@@ -112,6 +114,7 @@ private Q_SLOTS:
   void initTestCase()
   {
     m_arch.init();
+    QStandardPaths::setTestModeEnabled(true);
     QVERIFY(m_temp.isValid());
     Settings::setSettingsFile(m_temp.filePath("settings.ini"));
     Settings::setStateFile(m_temp.filePath("state.ini"));
@@ -301,6 +304,60 @@ private Q_SLOTS:
     QVERIFY(QFileInfo::exists(cache.path()));
   }
 
+  void clipboardCacheFollowsReadersAndNeverOwnsDownloads()
+  {
+    deskflow::FileReceiveSession session;
+    QVERIFY(session.begin({"folder/", "folder/report.txt"}, 100, {}, true));
+    QCOMPARE(session.onChunk(ChunkType::DataStart, "0", 100), TransferState::Started);
+    QCOMPARE(session.onChunk(ChunkType::DataEnd, "", 100), TransferState::InProgress);
+    QCOMPARE(session.onChunk(ChunkType::DataStart, "3", 100), TransferState::Started);
+    QCOMPARE(session.onChunk(ChunkType::DataChunk, "abc", 100), TransferState::InProgress);
+    QCOMPARE(session.onChunk(ChunkType::DataEnd, "", 100), TransferState::Finished);
+    auto paste = session.takePaste();
+    QVERIFY(paste.cache);
+    QCOMPARE(paste.paths.size(), size_t(1));
+    const auto root = QString::fromStdString(paste.paths[0]);
+    const auto directory = QFileInfo(root).absolutePath();
+    QCOMPARE(QFileInfo(directory).absolutePath(), deskflow::ClipboardCache::root());
+    QVERIFY(!deskflow::ClipboardCache::acquire(directory));
+    session.reset();
+    const auto target = m_temp.filePath("pasted-report.txt");
+    QVERIFY(QFile::copy(root + "/report.txt", target));
+    auto reader = paste.cache;
+    paste = {};
+    QVERIFY(QFileInfo::exists(root));
+    reader.reset();
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(directory), 5000);
+    QCOMPARE(QFileInfo(target).size(), qint64(3));
+
+    QVERIFY(session.begin({"manual.txt"}, 100));
+    QCOMPARE(session.onChunk(ChunkType::DataStart, "0", 100), TransferState::Started);
+    QCOMPARE(session.onChunk(ChunkType::DataEnd, "", 100), TransferState::Finished);
+    const auto manual = QString::fromStdString(session.receivedPaths().front());
+    QVERIFY(!session.isClipboardPaste());
+    QVERIFY(!session.takePaste().cache);
+    QVERIFY(!deskflow::ClipboardCache::acquire(QFileInfo(manual).absolutePath()));
+    session.reset();
+    QVERIFY(QFileInfo::exists(manual));
+  }
+
+  void replacedClipboardDoesNotTurnLateManifestIntoManualDownload()
+  {
+    using Manifest = deskflow::ClipboardFiles::Manifest;
+    Settings::setValue(Settings::FileTransfer::Enabled, true);
+    deskflow::ClipboardFiles files(nullptr, nullptr, [](const auto &) {}, [](const auto &) { return false; });
+    files.handle(R"({"v":1,"op":"begin","id":"previous"})");
+    files.announce("", true);
+    files.announce("", true);
+    QCOMPARE(files.consumeManifest(), Manifest::Obsolete);
+    QVERIFY(files.discarding());
+    QCOMPARE(files.consumeManifest(), Manifest::Direct);
+    QVERIFY(!files.discarding());
+    files.handle(R"({"v":1,"op":"begin","id":"cancelled"})");
+    files.handle(R"({"v":1,"op":"error","id":"cancelled"})");
+    QCOMPARE(files.consumeManifest(), Manifest::Direct);
+  }
+
   void receivesFileWithMatchingHash()
   {
     deskflow::FileReceiveSession session;
@@ -374,7 +431,94 @@ private Q_SLOTS:
     }
   }
 
-#ifdef _WIN32
+#ifdef DESKCONNECT_TEST_WINDOWS_PASTE
+  void windowsPasteRetiresCacheAfterLastStreamAndSupportsRepaste()
+  {
+    int downloads = 0;
+    QString dir;
+    auto *object = new MSWindowsFileDataObject([&]() -> deskflow::ClipboardPaste {
+      ++downloads;
+      deskflow::FileReceiveSession session;
+      if (!session.begin({"a.txt", "b.txt"}, 100, {}, true)) return {};
+      for (const auto *payload : {"abc", "xyz"}) {
+        session.onChunk(ChunkType::DataStart, "3", 100);
+        session.onChunk(ChunkType::DataChunk, payload, 100);
+        session.onChunk(ChunkType::DataEnd, "", 100);
+      }
+      auto paste = session.takePaste();
+      if (!paste.paths.empty()) dir = QFileInfo(QString::fromStdString(paste.paths.front())).absolutePath();
+      return paste;
+    }, [] { return std::vector<deskflow::FileOffer>{{"a.txt", 3, {}}, {"b.txt", 3, {}}}; });
+    const auto release = [](MSWindowsFileDataObject *value) { value->Release(); };
+    std::unique_ptr<MSWindowsFileDataObject, decltype(release)> owner(object, release);
+    object->ready();
+    FORMATETC content{static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"FileContents")),
+                      nullptr, DVASPECT_CONTENT, 0, TYMED_ISTREAM};
+    STGMEDIUM medium{};
+    char data[4]{};
+    ULONG read = 0;
+    QCOMPARE(object->StartOperation(nullptr), HRESULT(S_OK));
+    QCOMPARE(object->GetData(&content, &medium), HRESULT(S_OK));
+    QCOMPARE(downloads, 0);
+    QCOMPARE(medium.pstm->Read(data, 3, &read), HRESULT(S_OK));
+    QCOMPARE(QByteArray(data, 3), QByteArray("abc"));
+    ReleaseStgMedium(&medium);
+    const auto first = dir;
+    QVERIFY(!first.isEmpty());
+    QVERIFY(QFileInfo::exists(first));
+    content.lindex = 1;
+    QCOMPARE(object->GetData(&content, &medium), HRESULT(S_OK));
+    QCOMPARE(medium.pstm->Read(data, 1, &read), HRESULT(S_OK));
+    QCOMPARE(object->EndOperation(S_OK, nullptr, DROPEFFECT_COPY), HRESULT(S_OK));
+    QVERIFY(QFileInfo::exists(first));
+    QCOMPARE(medium.pstm->Read(data + 1, 2, &read), HRESULT(S_OK));
+    QCOMPARE(QByteArray(data, 3), QByteArray("xyz"));
+    ReleaseStgMedium(&medium);
+    QCOMPARE(downloads, 1);
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(first), 5000);
+
+    // A preview followed by clipboard replacement, without a paste notification.
+    QCOMPARE(object->GetData(&content, &medium), HRESULT(S_OK));
+    QCOMPARE(medium.pstm->Read(data, 1, &read), HRESULT(S_OK));
+    ReleaseStgMedium(&medium);
+    QCOMPARE(downloads, 2);
+    QVERIFY(dir != first);
+    object->cancel();
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(dir), 5000);
+  }
+
+  void windowsSyncPasteExpiresOnlyWhenIdle()
+  {
+    QString dir;
+    auto *object = new MSWindowsFileDataObject([&]() -> deskflow::ClipboardPaste {
+      deskflow::FileReceiveSession session;
+      if (!session.begin({"sync.txt"}, 100, {}, true)) return {};
+      session.onChunk(ChunkType::DataStart, "1", 100);
+      session.onChunk(ChunkType::DataChunk, "x", 100);
+      session.onChunk(ChunkType::DataEnd, "", 100);
+      auto paste = session.takePaste();
+      if (!paste.paths.empty()) dir = QFileInfo(QString::fromStdString(paste.paths.front())).absolutePath();
+      return paste;
+    }, [] { return std::vector<deskflow::FileOffer>{{"sync.txt", 1, {}}}; });
+    const auto release = [](MSWindowsFileDataObject *value) { value->Release(); };
+    std::unique_ptr<MSWindowsFileDataObject, decltype(release)> owner(object, release);
+    object->ready();
+    FORMATETC content{static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"FileContents")),
+                      nullptr, DVASPECT_CONTENT, 0, TYMED_ISTREAM};
+    STGMEDIUM medium{};
+    QCOMPARE(object->GetData(&content, &medium), HRESULT(S_OK));
+    char byte = 0;
+    ULONG count = 0;
+    QCOMPARE(medium.pstm->Read(&byte, 1, &count), HRESULT(S_OK));
+    QCOMPARE(byte, 'x');
+    object->expireIdlePaste();
+    QVERIFY(!dir.isEmpty() && QFileInfo::exists(dir));
+    ReleaseStgMedium(&medium);
+    object->expireIdlePaste();
+    QVERIFY(QFileInfo::exists(dir));
+    QTRY_VERIFY_WITH_TIMEOUT((object->expireIdlePaste(), !QFileInfo::exists(dir)), 5000);
+  }
+
   void windowsClipboardMetadataDoesNotDownloadFiles()
   {
     QTemporaryDir cache;
@@ -388,7 +532,7 @@ private Q_SLOTS:
     int listings = 0;
     auto *object = new MSWindowsFileDataObject([&]() {
       ++downloads;
-      return std::vector<std::string>{cache.filePath("original").toStdString()};
+      return deskflow::ClipboardPaste{{cache.filePath("original").toStdString()}, {}};
     }, [&]() {
       ++listings;
       return std::vector<deskflow::FileOffer>{{"original/", 0, {}},

@@ -2584,7 +2584,7 @@ void Server::onClipboardFileOffer(BaseClientProxy *sender, const std::string &me
           }
         },
         [this, name]() {
-          if (m_fileReceiveSource == name) {
+          if (m_fileReceiveSource == name && m_fileReceive.isClipboardPaste()) {
             m_fileReceive.reset();
           }
         });
@@ -2609,7 +2609,7 @@ void Server::onClipboardFileOffer(BaseClientProxy *sender, const std::string &me
   }
   const bool wasWaiting = index->second->waiting();
   index->second->handle(message);
-  if (wasWaiting && !index->second->waiting() && m_fileReceiveSource == name) {
+  if (wasWaiting && !index->second->waiting() && m_fileReceiveSource == name && m_fileReceive.isClipboardPaste()) {
     m_fileReceive.reset();
   }
 }
@@ -2791,6 +2791,10 @@ void Server::onDragInfo(BaseClientProxy *sender, uint16_t fileCount, const std::
   if (!deskflow::isFileTransferEnabled()) {
     return;
   }
+  using Manifest = deskflow::ClipboardFiles::Manifest;
+  const auto pastePeer = m_clipboardFiles.find(getName(sender));
+  const auto kind = pastePeer == m_clipboardFiles.end() ? Manifest::Direct : pastePeer->second->consumeManifest();
+  if (kind == Manifest::Obsolete) return;
   auto names = deskflow::decodeDragInfo(info);
   if (names.size() != fileCount && fileCount != 0) {
     LOG_WARN("drag info count mismatch: header=%u decoded=%zu", fileCount, names.size());
@@ -2812,11 +2816,9 @@ void Server::onDragInfo(BaseClientProxy *sender, uint16_t fileCount, const std::
     );
   });
   m_recvProgress.reset();
-  const auto pastePeer = m_clipboardFiles.find(getName(sender));
-  const bool clipboardPaste = pastePeer != m_clipboardFiles.end() && pastePeer->second->waiting();
   const bool started = m_fileReceive.begin(names, deskflow::maxTransferBytes(), [this](const deskflow::TransferProgressInfo &info) {
     m_recvProgress.report(info);
-  }, clipboardPaste);
+  }, kind == Manifest::Paste);
   if (!started) {
     if (const auto peer = m_clipboardFiles.find(getName(sender)); peer != m_clipboardFiles.end()) {
       peer->second->failed();
@@ -2838,6 +2840,8 @@ void Server::onFileChunk(BaseClientProxy *sender, uint8_t mark, const std::strin
   if (!deskflow::isFileTransferEnabled()) {
     return;
   }
+  const auto peer = m_clipboardFiles.find(getName(sender));
+  if (peer != m_clipboardFiles.end() && peer->second->discarding()) return;
   if (!m_fileReceive.isActive()) {
     LOG_WARN("file chunk from \"%s\" without drag info", getName(sender).c_str());
     return;
@@ -2846,14 +2850,13 @@ void Server::onFileChunk(BaseClientProxy *sender, uint8_t mark, const std::strin
     return;
   }
 
-  const auto peer = m_clipboardFiles.find(getName(sender));
   if (peer != m_clipboardFiles.end()) {
     peer->second->progress();
   }
   const auto state = m_fileReceive.onChunk(mark, data, deskflow::maxTransferBytes());
   if (state == TransferState::Finished) {
-    if (peer != m_clipboardFiles.end() && peer->second->waiting()) {
-      peer->second->received(m_fileReceive.receivedPaths());
+    if (m_fileReceive.isClipboardPaste()) {
+      if (peer != m_clipboardFiles.end()) peer->second->received(m_fileReceive.takePaste());
     } else {
       notifyReceivedFiles(m_fileReceive.receivedPaths());
     }

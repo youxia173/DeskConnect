@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 
 add_library(filetransfer STATIC
+  ClipboardCache.cpp
+  ClipboardCache.h
   ClipboardFiles.cpp
   ClipboardFiles.h
   FileTransfer.cpp

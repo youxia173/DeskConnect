@@ -474,7 +474,7 @@ bool EiScreen::setClipboard(ClipboardID id, const IClipboard *clipboard)
   return ok;
 }
 
-void EiScreen::prepareDelayedFilePaste(std::function<std::vector<std::string>()> pullFiles,
+void EiScreen::prepareDelayedFilePaste(deskflow::PastePull pullFiles,
       std::function<std::vector<deskflow::FileOffer>()> listFiles)
 {
   // Never eagerly fetch on offer. Ubuntu's InputCapture portal v1 cannot

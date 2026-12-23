@@ -454,7 +454,7 @@ bool XWindowsScreen::setClipboard(ClipboardID id, const IClipboard *clipboard)
   }
 }
 
-void XWindowsScreen::prepareDelayedFilePaste(std::function<std::vector<std::string>()> pullFiles,
+void XWindowsScreen::prepareDelayedFilePaste(deskflow::PastePull pullFiles,
       std::function<std::vector<deskflow::FileOffer>()> listFiles)
 {
   clearDelayedFilePaste();
@@ -594,6 +594,7 @@ void XWindowsScreen::pollExternalClipboard(bool forceFileCopy)
   }
 
   const Window owner = XGetSelectionOwner(m_display, m_clipboard[id]->getSelection());
+  if (owner == None && m_hasDelayedFilePaste) clearDelayedFilePaste();
   if (owner == m_window) {
     // We own CLIPBOARD (e.g. right after a phone→PC sync): the content is
     // whatever we published, so there is nothing external to detect and the

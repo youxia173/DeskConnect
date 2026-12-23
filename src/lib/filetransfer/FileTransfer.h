@@ -7,11 +7,24 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
+#include <functional>
 #include <atomic>
 #include <string>
 #include <vector>
 
 namespace deskflow {
+
+class ClipboardCache;
+
+// Paths are borrowed by native readers. Only clipboard downloads carry a
+// cache owner, never an explicit receive directory or a sender's source file.
+struct ClipboardPaste
+{
+  std::vector<std::string> paths;
+  std::shared_ptr<ClipboardCache> cache;
+};
+using PastePull = std::function<ClipboardPaste()>;
 
 struct FileOffer
 {

@@ -36,6 +36,13 @@ public:
   //! Handle one DFTR message (mark + payload). Returns Finished when all files done.
   TransferState onChunk(uint8_t mark, const std::string &data, uint64_t maxFileBytes);
 
+  bool isClipboardPaste() const { return m_cache != nullptr; }
+  ClipboardPaste takePaste()
+  {
+    if (m_active || !m_cache) return {};
+    return {std::move(m_receivedPaths), std::move(m_cache)};
+  }
+
   bool isActive() const
   {
     return m_active;
@@ -59,6 +66,7 @@ private:
   uint64_t m_written = 0;
   uint64_t m_totalWritten = 0;
   uint64_t m_maxTotalBytes = 0;
+  std::shared_ptr<ClipboardCache> m_cache;
   std::string m_receiveDir;
   std::string m_currentPath;
   QFile m_out;

@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include "filetransfer/FileTransfer.h"
 #include <functional>
 #include <memory>
 #include <string>
@@ -28,7 +29,10 @@ public:
   ~ClipboardFiles();
   void announce(const std::string &paths, bool force = false);
   void handle(const std::string &message);
-  void received(const std::vector<std::string> &paths);
+  void received(ClipboardPaste paste);
+  enum class Manifest { Direct, Paste, Obsolete };
+  Manifest consumeManifest();
+  bool discarding() const { return m_discardChunks; }
   void failed();
   void cancel();
   void sendFinished(bool success);
@@ -38,11 +42,12 @@ public:
 private:
   struct Pull;
   struct Listing;
+  void invalidatePull();
   void pollListing();
   void clearListing();
   std::shared_ptr<Listing> m_listing;
   EventQueueTimer *m_listingTimer = nullptr;
-  static std::vector<std::string> wait(IEventQueue *events, const std::shared_ptr<Pull> &pull);
+  static ClipboardPaste wait(IEventQueue *events, const std::shared_ptr<Pull> &pull);
   void control(const char *operation, const std::string &id);
   IEventQueue *m_events;
   IPlatformScreen *m_screen;
@@ -53,6 +58,8 @@ private:
   std::string m_localPaths;
   std::string m_localId;
   std::string m_sendingId;
+  std::string m_pendingPasteId;
+  bool m_discardChunks = false;
   std::shared_ptr<Pull> m_pull;
 };
 } // namespace deskflow

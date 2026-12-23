@@ -8,6 +8,8 @@
 #include <objidl.h>
 #include <shldisp.h>
 #include <atomic>
+#include <chrono>
+#include <set>
 #include <functional>
 #include <string>
 #include <vector>
@@ -17,11 +19,13 @@
 class MSWindowsFileDataObject final : public IDataObject, public IDataObjectAsyncCapability
 {
 public:
-  MSWindowsFileDataObject(std::function<std::vector<std::string>()> pull,
+  MSWindowsFileDataObject(deskflow::PastePull pull,
                           std::function<std::vector<deskflow::FileOffer>()> list);
   HRESULT openContent(size_t index, IStream **stream);
   void ready() { m_ready = true; }
   void cancel();
+  void streamClosed(size_t index, bool readToEnd);
+  void expireIdlePaste();
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **object) override;
   ULONG STDMETHODCALLTYPE AddRef() override;
   ULONG STDMETHODCALLTYPE Release() override;
@@ -42,8 +46,13 @@ public:
 
 private:
   std::atomic<ULONG> m_references{1};
-  std::function<std::vector<std::string>()> m_pull;
-  std::vector<std::string> m_paths;
+  deskflow::PastePull m_pull;
+  deskflow::ClipboardPaste m_paste;
+  size_t m_streams = 0;
+  std::set<size_t> m_completed;
+  std::chrono::steady_clock::time_point m_lastClose{};
+  bool m_finished = false;
+  void releaseFinishedPaste();
   std::function<std::vector<deskflow::FileOffer>()> m_list;
   std::vector<deskflow::FileOffer> m_entries;
   bool loadEntries();

@@ -21,7 +21,12 @@ class ClipboardContentStream final : public IStream
 public:
   ClipboardContentStream(MSWindowsFileDataObject *owner, size_t index, uint64_t size)
       : m_owner(owner), m_index(index), m_size(size) { m_owner->AddRef(); }
-  ~ClipboardContentStream() { if (m_stream) m_stream->Release(); m_owner->Release(); }
+  ~ClipboardContentStream()
+  {
+    if (m_stream) m_stream->Release();
+    m_owner->streamClosed(m_index, m_stream && m_position >= m_size);
+    m_owner->Release();
+  }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override {
     if (!out) return E_POINTER;
     *out = nullptr;
@@ -99,7 +104,7 @@ private:
 };
 }
 
-MSWindowsFileDataObject::MSWindowsFileDataObject(std::function<std::vector<std::string>()> pull,
+MSWindowsFileDataObject::MSWindowsFileDataObject(deskflow::PastePull pull,
     std::function<std::vector<deskflow::FileOffer>()> list)
     : m_pull(std::move(pull)), m_list(std::move(list)),
       m_descriptor(static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW))),
@@ -132,19 +137,19 @@ HRESULT MSWindowsFileDataObject::openContent(size_t index, IStream **stream)
 {
   *stream = nullptr;
   if (!m_valid || m_fetching || index >= m_entries.size()) return E_ABORT;
-  if (m_paths.empty()) {
+  if (m_paste.paths.empty()) {
     m_fetching = true;
     const auto pull = m_pull;
     LOG_INFO("clipboard files: Windows consumer started reading pasted file contents");
-    try { if (pull) m_paths = pull(); } catch (...) { m_paths.clear(); }
+    try { if (pull) m_paste = pull(); } catch (...) { m_paste = {}; }
     m_fetching = false;
   }
-  if (!m_valid || m_paths.empty()) return E_ABORT;
+  if (!m_valid || m_paste.paths.empty()) return E_ABORT;
   const auto &entry = m_entries[index];
   const QString relative = QString::fromStdString(entry.name);
   // Resolve only beneath a completed root. Never expose the cache directory as
   // an item to Explorer and never use a source computer's absolute path.
-  for (const auto &root : m_paths) {
+  for (const auto &root : m_paste.paths) {
     const QFileInfo info(QString::fromStdString(root));
     if (info.fileName() != relative.section('/', 0, 0)) continue;
     const auto path = QDir(info.absolutePath()).filePath(relative);
@@ -155,9 +160,39 @@ HRESULT MSWindowsFileDataObject::openContent(size_t index, IStream **stream)
   return E_ABORT;
 }
 
+void MSWindowsFileDataObject::releaseFinishedPaste()
+{
+  if (m_fetching || m_streams || (m_valid && (!m_finished || m_operation))) return;
+  m_paste = {};
+  m_completed.clear();
+  m_finished = false;
+}
+
+void MSWindowsFileDataObject::streamClosed(size_t index, bool readToEnd)
+{
+  if (readToEnd && m_entries[index].size) m_completed.insert(index);
+  --m_streams;
+  m_lastClose = std::chrono::steady_clock::now();
+  releaseFinishedPaste();
+}
+
+void MSWindowsFileDataObject::expireIdlePaste()
+{
+  // Some synchronous consumers never send a drop effect or EndOperation.
+  // Allow brief reopen/seek probes and longer gaps between different files.
+  if (!m_paste.cache || m_operation || m_fetching || m_streams) return;
+  const auto count = std::count_if(m_entries.begin(), m_entries.end(), [](const auto &e) { return e.size != 0; });
+  const auto grace = std::chrono::seconds(m_completed.size() == static_cast<size_t>(count) ? 3 : 60);
+  if (std::chrono::steady_clock::now() - m_lastClose >= grace) {
+    m_finished = true;
+    releaseFinishedPaste();
+  }
+}
+
 void MSWindowsFileDataObject::cancel()
 {
   m_valid = false;
+  releaseFinishedPaste();
   m_pull = {};
   m_list = {};
 }
@@ -213,6 +248,7 @@ HRESULT MSWindowsFileDataObject::GetData(FORMATETC *format, STGMEDIUM *medium)
       if (index >= m_entries.size() || m_entries[index].name.back() == '/') { Release(); return DV_E_LINDEX; }
       medium->tymed = TYMED_ISTREAM;
       medium->pstm = new ClipboardContentStream(this, index, m_entries[index].size);
+      ++m_streams;
       Release();
       return S_OK;
     }
@@ -256,11 +292,14 @@ HRESULT MSWindowsFileDataObject::GetCanonicalFormatEtc(FORMATETC *, FORMATETC *o
   output->ptd = nullptr;
   return E_NOTIMPL;
 }
-HRESULT MSWindowsFileDataObject::SetData(FORMATETC *, STGMEDIUM *medium, BOOL release)
+HRESULT MSWindowsFileDataObject::SetData(FORMATETC *format, STGMEDIUM *medium, BOOL release)
 {
-  // Shell completion/drop-effect notifications never turn a remote copy into
-  // a move. Source files and staging files remain available for repeated paste.
   if (!medium) return E_POINTER;
+  if (format && (format->cfFormat == RegisterClipboardFormatW(L"Performed DropEffect") ||
+                 format->cfFormat == RegisterClipboardFormatW(L"Paste Succeeded"))) {
+    m_finished = true;
+    releaseFinishedPaste();
+  }
   if (release) ReleaseStgMedium(medium);
   return S_OK;
 }
@@ -284,7 +323,7 @@ HRESULT MSWindowsFileDataObject::GetAsyncMode(BOOL *value)
 HRESULT MSWindowsFileDataObject::StartOperation(IBindCtx *)
 {
   if (!m_valid) return E_ABORT;
-  m_operation = TRUE; return S_OK;
+  m_operation = TRUE; m_finished = false; return S_OK;
 }
 HRESULT MSWindowsFileDataObject::InOperation(BOOL *value)
 {
@@ -293,5 +332,8 @@ HRESULT MSWindowsFileDataObject::InOperation(BOOL *value)
 }
 HRESULT MSWindowsFileDataObject::EndOperation(HRESULT, IBindCtx *, DWORD)
 {
-  m_operation = FALSE; return S_OK;
+  m_operation = FALSE;
+  m_finished = true;
+  releaseFinishedPaste();
+  return S_OK;
 }

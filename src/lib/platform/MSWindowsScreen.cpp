@@ -422,7 +422,7 @@ bool MSWindowsScreen::setClipboard(ClipboardID id, const IClipboard *src)
   }
 }
 
-void MSWindowsScreen::prepareDelayedFilePaste(std::function<std::vector<std::string>()> pullFiles,
+void MSWindowsScreen::prepareDelayedFilePaste(deskflow::PastePull pullFiles,
       std::function<std::vector<deskflow::FileOffer>()> listFiles)
 {
   clearDelayedFilePaste();
@@ -468,6 +468,7 @@ void MSWindowsScreen::checkClipboards()
   // least the clipboard itself will work.
   if (m_ownClipboard && !MSWindowsClipboard::isOwnedByDeskflow()) {
     LOG_DEBUG("clipboard changed: lost ownership and no notification received");
+    clearDelayedFilePaste();
     m_ownClipboard = false;
     sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardClipboard);
     sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardSelection);
@@ -1586,6 +1587,7 @@ void MSWindowsScreen::updateScreenShape()
 
 void MSWindowsScreen::handleFixes()
 {
+  if (m_fileDataObject) m_fileDataObject->expireIdlePaste();
   // fix clipboard chain
   fixClipboardViewer();
 

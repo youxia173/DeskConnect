@@ -13,7 +13,7 @@
 #include <QFileInfo>
 #include <QSet>
 #include "filetransfer/ReceiveDirectory.h"
-#include <QStandardPaths>
+#include "filetransfer/ClipboardCache.h"
 
 #include <algorithm>
 #include <limits>
@@ -23,8 +23,9 @@ namespace deskflow {
 
 void FileReceiveSession::reset()
 {
-  const bool incomplete = m_active;
+  const bool incomplete = m_active && !m_cache;
   closeCurrent(false);
+  m_cache.reset();
   if (incomplete && !m_receiveDir.empty()) {
     const auto directory = QString::fromStdString(m_receiveDir);
     try {
@@ -83,11 +84,8 @@ bool FileReceiveSession::begin(
   // in Downloads. Explorer/Nautilus copies the roots into the user's destination.
   std::string base;
   if (clipboardPaste) {
-    const auto cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    if (cache.isEmpty()) return false;
-    const auto path = QDir(cache).filePath("clipboard-files");
-    if (!QDir().mkpath(path)) return false;
-    base = path.toUtf8().toStdString();
+    base = ClipboardCache::root().toStdString();
+    if (base.empty() || !QDir().mkpath(QString::fromStdString(base))) return false;
   } else {
     base = ensureReceiveDirectory();
   }
@@ -100,6 +98,10 @@ bool FileReceiveSession::begin(
   if (!directory.isValid()) {
     return false;
   }
+  if (clipboardPaste) {
+    m_cache = ClipboardCache::acquire(directory.path());
+    if (!m_cache) return false;
+  }
   directory.setAutoRemove(false);
   m_receiveDir = directory.path().toUtf8().toStdString();
   m_names = names;
@@ -107,7 +109,7 @@ bool FileReceiveSession::begin(
   m_maxTotalBytes = maxTotalBytes;
   m_onProgress = std::move(onProgress);
   m_active = true;
-  LOG_INFO("receiving %zu file(s) via clipboard transfer", m_names.size());
+  LOG_INFO("receiving %zu file(s) into %s", m_names.size(), clipboardPaste ? "clipboard cache" : "receive folder");
   emitProgress();
   return true;
 }

@@ -73,7 +73,7 @@ public:
   bool canLeave() override;
   void leave() override;
   bool setClipboard(ClipboardID, const IClipboard *) override;
-  void prepareDelayedFilePaste(std::function<std::vector<std::string>()> pullFiles,
+  void prepareDelayedFilePaste(deskflow::PastePull pullFiles,
       std::function<std::vector<deskflow::FileOffer>()> listFiles) override;
   void checkClipboards() override;
   void openScreensaver(bool notify) override;
