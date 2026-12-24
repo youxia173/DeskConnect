@@ -124,7 +124,7 @@ while (( idx < ${#queue[@]} )); do
   if is_system_lib "$lib"; then
     # Still recurse into Qt libs even if path looks system-ish 鈥?skip only true system
     case "$lib" in
-      /home/hans/Qt/*|/usr/local/*) ;;
+      /home/hans/Qt/*|/opt/qt/*|/opt/qt-dist/*|/usr/local/*) ;;
       *) continue ;;
     esac
   fi

@@ -6,7 +6,8 @@ export LANG=C.UTF-8
 git config --global --add safe.directory "$PWD"
 cmake -P cmake/tests/GitVersionTests.cmake
 cmake -S . -B build-release-linux -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX=/usr -DSKIP_BUILD_TESTS=ON -DENABLE_BLUETOOTH=ON
+  -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_PREFIX_PATH="${QTDIR:-/opt/qt}" \
+  -DSKIP_BUILD_TESTS=ON -DENABLE_BLUETOOTH=ON
 cmake --build build-release-linux --parallel 4
 ctest --test-dir build-release-linux/src/unittests --output-on-failure -R '^BluetoothTests$'
 mkdir -p dist
@@ -26,5 +27,17 @@ for lib in libavcodec libavutil libswscale; do
     exit 1
   fi
 done
+# Keep the published Linux packages runnable on Ubuntu 24.04.
+test -e "$payload/lib/libQt6Core.so.6.8.3"
+test -e "$payload/lib/libicui18n.so.73"
+if echo "$linked" | grep -Eq 'libicu(i18n|uc|data)\.so\.(7[5-9]|[8-9][0-9])|GLIBC_2\.4[0-9]'; then
+  echo "Packaged GUI depends on a newer ICU or glibc than Ubuntu 24.04" >&2
+  echo "$linked" >&2
+  exit 1
+fi
+if objdump -T "$payload/lib/libQt6Gui.so.6" | grep -q 'GLIBC_2\.4[0-9]'; then
+  echo "Bundled Qt requires a newer glibc than Ubuntu 24.04" >&2
+  exit 1
+fi
 SKIP_PORTABLE_REFRESH=1 bash deploy/linux/make-deb.sh
 bash deploy/linux/make-appimage.sh

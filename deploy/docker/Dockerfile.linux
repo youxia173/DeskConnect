@@ -1,19 +1,36 @@
-FROM ubuntu:26.04
+FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
+ENV QTDIR=/opt/qt
+ENV PATH="/usr/local/go/bin:${PATH}"
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates golang-go git cmake ninja-build build-essential pkg-config curl desktop-file-utils squashfs-tools \
+    ca-certificates git cmake ninja-build build-essential pkg-config curl desktop-file-utils squashfs-tools \
     xorg-dev libx11-dev libxcb1-dev libxcb-composite0-dev libxtst-dev libgstreamer-plugins-base1.0-dev libssl-dev libavcodec-dev libavutil-dev libswscale-dev libxkbfile-dev \
-    qt6-base-dev qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools qt6-connectivity-dev libbluetooth3 \
+    libbluetooth3 libgl-dev libegl-dev libfontconfig1-dev libdbus-1-dev \
     libxkbregistry-dev libxkbcommon-dev libei-dev libportal-dev \
-    libfuse3-dev help2man python3 adb meson libglib2.0-dev rsync patchelf file libxcb-cursor0 qt6-wayland && rm -rf /var/lib/apt/lists/*
+    libfuse3-dev help2man python3 python3-venv p7zip-full adb meson libglib2.0-dev rsync patchelf file \
+    libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+    libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 && rm -rf /var/lib/apt/lists/*
+# Ubuntu 24.04 ships Go 1.22 and Qt 6.4; DeskConnect needs Go >= 1.25 and Qt >= 6.7.
+RUN curl --fail --location --retry 3 https://go.dev/dl/go1.26.12.linux-amd64.tar.gz -o /tmp/go.tar.gz && \
+    echo '625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f  /tmp/go.tar.gz' | sha256sum -c - && \
+    tar -C /usr/local -xzf /tmp/go.tar.gz && rm /tmp/go.tar.gz && go version
+RUN python3 -m venv /opt/aqt && /opt/aqt/bin/pip install --no-cache-dir aqtinstall==3.3.0 && \
+    /opt/aqt/bin/aqt install-qt linux desktop 6.8.3 linux_gcc_64 -O /opt/qt-dist -m qtconnectivity && \
+    ln -s /opt/qt-dist/6.8.3/gcc_64 /opt/qt && \
+    test -x /opt/qt/bin/qmake && test -f /opt/qt/lib/libQt6Bluetooth.so.6 && \
+    test -f /opt/qt/lib/libicui18n.so.73
 RUN git clone https://github.com/flatpak/libportal.git /tmp/libportal && \
     cd /tmp/libportal && git checkout 771e500defee1e4e3f0441e3a4fcac9787500ea2 && \
     meson setup build --prefix=/usr --libdir=lib/x86_64-linux-gnu \
       -Ddocs=false -Dtests=false -Dintrospection=false -Dvapi=false \
       -Dbackend-gtk3=disabled -Dbackend-gtk4=disabled -Dbackend-qt5=disabled -Dbackend-qt6=disabled && \
     meson compile -C build && meson install -C build && ldconfig && rm -rf /tmp/libportal
-RUN mkdir -p /opt/qt && ln -s /usr/lib/x86_64-linux-gnu /opt/qt/lib && \
-    ln -s /usr/lib/x86_64-linux-gnu/qt6/plugins /opt/qt/plugins
+# Ubuntu 24.04 provides libei 1.2.1; DeskConnect requires libei >= 1.3.
+RUN apt-get update && apt-get install -y --no-install-recommends libevdev-dev python3-jinja2 libxml2-utils && rm -rf /var/lib/apt/lists/* && \
+    git clone --depth 1 --branch 1.4.1 https://gitlab.freedesktop.org/libinput/libei.git /tmp/libei && \
+    meson setup /tmp/libei/build /tmp/libei --prefix=/usr --libdir=lib/x86_64-linux-gnu \
+      -Ddocumentation=[] -Dtests=disabled -Dliboeffis=disabled && \
+    meson compile -C /tmp/libei/build && meson install -C /tmp/libei/build && ldconfig && rm -rf /tmp/libei
 RUN mkdir -p /opt/appimage && \
     curl --fail --location --retry 3 https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o /opt/appimage/appimagetool.AppImage && \
     curl --fail --location --retry 3 https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 -o /opt/appimage/runtime-x86_64 && \
