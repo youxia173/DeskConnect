@@ -20,6 +20,7 @@
 #include <QLabel>
 #include <QKeySequenceEdit>
 #include <QSignalBlocker>
+#include <QSslSocket>
 #include "common/GameMouseKey.h"
 #include <QPainter>
 #include <QPushButton>
@@ -426,6 +427,11 @@ void ScreenPanel::start(bool share)
     return;
   if (!share && groupSelected())
     return;
+  if (!QSslSocket::supportsSsl()) {
+    qWarning() << "Screen sharing: no usable Qt TLS backend. Available backends:" << QSslSocket::availableBackends();
+    m_status->setText(tr("无法启动屏幕共享：本机 Qt TLS 插件缺失或无法加载，请安装包含 TLS 插件的完整版本。"));
+    return;
+  }
   m_group = share && groupSelected();
   if (m_group) {
     m_jpegDue = QDeadlineTimer(0);

@@ -42,6 +42,7 @@ mkdir "$WORK/verify"
   test -x squashfs-root/AppRun
   test -x squashfs-root/bin/deskflow
   test -f squashfs-root/plugins/platforms/libqxcb.so
+  test -s squashfs-root/plugins/tls/libqopensslbackend.so
   sh -n squashfs-root/AppRun
   QT_QPA_PLATFORM=offscreen timeout 30 squashfs-root/deskconnect-core --version
   QT_QPA_PLATFORM=offscreen timeout 30 squashfs-root/AppRun --version

@@ -24,6 +24,12 @@ if [[ ! -d "$QTDIR/lib" ]]; then
   echo "QTDIR not found: $QTDIR" >&2
   exit 1
 fi
+# The GUI uses Qt TLS for ScreenLink, independently of the core's OpenSSL connection.
+tls_plugin="$QTDIR/plugins/tls/libqopensslbackend.so"
+if [[ ! -f "$tls_plugin" ]]; then
+  echo "Qt OpenSSL backend required for screen sharing is missing: $tls_plugin" >&2
+  exit 1
+fi
 
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"/{bin,lib,plugins,share/icons,share/applications,share/DeskConnect}
@@ -78,6 +84,7 @@ done
 
 # Always include Qt plugins we'll copy
 for plug in \
+  "$tls_plugin" \
   "$QTDIR/plugins/platforms/libqxcb.so" \
   "$QTDIR/plugins/platforms/libqwayland-generic.so" \
   "$QTDIR/plugins/platforms/libqwayland-egl.so" \
@@ -202,6 +209,7 @@ copy_plug_dir() {
   find "$src" -maxdepth 1 -type f -name '*.so' -exec cp -a {} "$dst/" \;
 }
 copy_plug_dir "$QTDIR/plugins/platforms" "$OUT_DIR/plugins/platforms"
+install -Dm755 "$tls_plugin" "$OUT_DIR/plugins/tls/libqopensslbackend.so"
 copy_plug_dir "$QTDIR/plugins/imageformats" "$OUT_DIR/plugins/imageformats"
 copy_plug_dir "$QTDIR/plugins/iconengines" "$OUT_DIR/plugins/iconengines"
 copy_plug_dir "$QTDIR/plugins/platformthemes" "$OUT_DIR/plugins/platformthemes"

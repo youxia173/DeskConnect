@@ -25,6 +25,9 @@
 #include <QNetworkInterface>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QSslCertificate>
+#include <QSslKey>
+#include <QSslSocket>
 #include <QTemporaryDir>
 #include <QTest>
 #ifdef Q_OS_WIN
@@ -54,6 +57,20 @@ class ScreenShareTests : public QObject
 {
   Q_OBJECT
 private Q_SLOTS:
+  void screenTlsBackend()
+  {
+    QVERIFY2(QSslSocket::supportsSsl(), "Screen sharing requires a functional Qt TLS backend");
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto path = temp.filePath("test.pem");
+    deskflow::generatePemSelfSignedCert(path);
+    QFile pem(path);
+    QVERIFY(pem.open(QIODevice::ReadOnly));
+    const auto bytes = pem.readAll();
+    QVERIFY(!QSslCertificate::fromData(bytes).isEmpty());
+    QVERIFY(!QSslKey(bytes, QSsl::Rsa).isNull());
+  }
+
   void screenRoutePolicy()
   {
     const QHostAddress local("40.40.105.105"), peer("40.40.105.156");

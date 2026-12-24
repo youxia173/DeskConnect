@@ -19,6 +19,18 @@ bash deploy/linux/make-portable.sh
 test -f "$PWD/dist/DeskConnect/lib/libQt6Bluetooth.so.6"
 test -x "$PWD/dist/DeskConnect/bin/deskconnect-rtc"
 payload="$PWD/dist/DeskConnect"
+# Exercise the shipped plugin tree in isolation. Running the regular build-tree
+# tests alone would silently find the SDK's TLS backend even if packaging missed it.
+test -s "$payload/plugins/tls/libqopensslbackend.so"
+(
+  check="$(mktemp -d)"
+  trap 'rm -rf "$check"' EXIT
+  cp build-release-linux/src/unittests/gui/core/ScreenShareTests "$check/"
+  printf '[Paths]\nPrefix = %s\nPlugins = plugins\n' "$payload" > "$check/qt.conf"
+  LD_LIBRARY_PATH="$payload/lib:$QTDIR/lib" QT_PLUGIN_PATH="$payload/plugins" \
+    QT_QPA_PLATFORM_PLUGIN_PATH="$payload/plugins/platforms" \
+    "$check/ScreenShareTests" screenTlsBackend
+)
 linked="$(LD_LIBRARY_PATH="$payload/lib" ldd "$payload/bin/deskflow")"
 for lib in libavcodec libavutil libswscale; do
   if [[ "$linked" != *"=> $payload/lib/$lib.so."* ]]; then

@@ -41,6 +41,7 @@ mkdir -p "$PKG_ROOT/DEBIAN" \
 rsync -a --delete \
   --exclude install.sh --exclude uninstall.sh \
   "$PORTABLE"/ "$PKG_ROOT/opt/DeskConnect/"
+test -s "$PKG_ROOT/opt/DeskConnect/plugins/tls/libqopensslbackend.so"
 
 # PATH helpers
 ln -sfn /opt/DeskConnect/DeskConnect "$PKG_ROOT/usr/bin/DeskConnect"
