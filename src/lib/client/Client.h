@@ -205,7 +205,9 @@ public:
 
 private:
   void saveRelativeRestorePosition();
-  void sendClipboard(ClipboardID);
+  //! Serialize and schedule the changed clipboard once.
+  //! @param[in] id Clipboard channel.
+  void sendClipboard(ClipboardID id);
   void sendEvent(deskflow::EventTypes);
   void sendConnectionFailedEvent(const char *msg);
   void setupConnecting();

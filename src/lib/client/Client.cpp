@@ -460,7 +460,7 @@ void Client::sendClipboard(ClipboardID id)
       LOG_INFO("sending local clipboard %u (%zu bytes, active=%d)", static_cast<unsigned>(id), data.size(), m_active);
       m_sentClipboard[id] = true;
       m_dataClipboard[id] = data;
-      m_server->onClipboardChanged(id, &clipboard);
+      m_server->onClipboardChanged(id, std::move(data));
     }
   }
 }

@@ -466,11 +466,11 @@ bool ServerProxy::onGrabClipboard(ClipboardID id)
   return true;
 }
 
-void ServerProxy::onClipboardChanged(ClipboardID id, const IClipboard *clipboard)
+void ServerProxy::onClipboardChanged(ClipboardID id, std::string data)
 {
   LOG_DEBUG("sending clipboard %d seqnum=%d", id, m_seqNum);
 
-  m_clipboardSender.sendClipboard(IClipboard::marshall(clipboard), id, m_seqNum, m_stream, m_events);
+  m_clipboardSender.sendClipboard(std::move(data), id, m_seqNum, m_stream, m_events);
 }
 
 void ServerProxy::flushCompressedMouse()

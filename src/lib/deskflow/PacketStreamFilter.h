@@ -47,6 +47,8 @@ private:
   bool m_pending = false;
   bool isReadyNoLock() const;
   bool readPacketSize();
+  //! Read a bounded batch, yielding earlier during input.
+  //! @return True when a complete packet first becomes readable.
   bool readMore();
 
 private:

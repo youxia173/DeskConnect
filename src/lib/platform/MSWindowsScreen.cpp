@@ -471,7 +471,6 @@ void MSWindowsScreen::checkClipboards()
     clearDelayedFilePaste();
     m_ownClipboard = false;
     sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardClipboard);
-    sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardSelection);
   }
 }
 
@@ -537,8 +536,11 @@ void *MSWindowsScreen::getEventTarget() const
   return const_cast<MSWindowsScreen *>(this);
 }
 
-bool MSWindowsScreen::getClipboard(ClipboardID, IClipboard *dst) const
+bool MSWindowsScreen::getClipboard(ClipboardID id, IClipboard *dst) const
 {
+  // Win32 exposes one clipboard. A PRIMARY read would duplicate CF_DIB.
+  if (id == kClipboardSelection)
+    return false;
   // Do not render our own remote offer during clipboard polling/screen switches.
   if (m_fileDataObject && OleIsCurrentClipboard(m_fileDataObject) == S_OK) {
     return false;
@@ -1490,7 +1492,6 @@ void MSWindowsScreen::onClipboardChange()
     }
     m_ownClipboard = false;
     sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardClipboard);
-    sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardSelection);
   } else if (!m_ownClipboard) {
     LOG_DEBUG("clipboard changed: %s owned", kAppId);
     m_ownClipboard = true;

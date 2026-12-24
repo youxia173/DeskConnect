@@ -37,11 +37,11 @@ public:
       Display *, Window window, Atom property, const void *data, uint32_t size, Atom type, int32_t format
   );
 
-  //! Get X server time
-  /*!
-  Returns the current X server time.
-  */
-  static Time getCurrentTime(Display *, Window);
+  //! Get server time with a single synchronization barrier.
+  //! @param[in] display X connection.
+  //! @param[in] window Window whose timestamp property is touched.
+  //! @return Server timestamp or CurrentTime if no notification was delivered.
+  static Time getCurrentTime(Display *display, Window window);
 
   //! Convert Atom to its string
   /*!

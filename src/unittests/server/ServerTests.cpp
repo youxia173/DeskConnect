@@ -6,8 +6,27 @@
  */
 
 #include "ServerTests.h"
+#include "server/ClipboardSnapshot.h"
 #include "common/GameMouseKey.h"
 #include "common/GameMousePolicy.h"
+
+void ServerTests::clipboardBitmapRouting()
+{
+  using deskflow::server::ClipboardSnapshot;
+  const ClipboardSnapshot image{std::string("aa\0bb", 5), "phone", 27, true};
+  QVERIFY(image.mirrorsBitmap("phone", 27, image.data));
+  QVERIFY(!image.mirrorsBitmap("phone", 27, std::string("aa\0cc", 5)));
+  QVERIFY(!image.mirrorsBitmap("phone", 28, image.data));
+  QVERIFY(!image.mirrorsBitmap("other", 27, image.data));
+  QVERIFY(!image.shouldRestore("phone", false, 10));
+  QVERIFY(!image.shouldRestore("host", true, 10));
+  QVERIFY(image.shouldRestore("other", false, image.data.size()));
+  QVERIFY(!image.shouldRestore("other", false, image.data.size() - 1));
+  QVERIFY(!ClipboardSnapshot{}.shouldRestore("other", false, 10));
+  const ClipboardSnapshot text{"hello", "phone", 27, false};
+  QVERIFY(!text.mirrorsBitmap("phone", 27, text.data));
+  QVERIFY(text.shouldRestore("phone", false, 10));
+}
 
 void ServerTests::gameMousePolicy()
 {

@@ -54,6 +54,7 @@ private:
 
   void clearTimer();
   void schedule();
+  //! Send a bounded batch and yield to pending keyboard and pointer events.
   void pump();
 
   deskflow::IStream *m_stream = nullptr;

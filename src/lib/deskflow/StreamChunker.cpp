@@ -19,9 +19,14 @@
 
 namespace {
 
-constexpr size_t g_chunkSize = 64 * 1024;
-// Keep the socket backlog small so input messages are never far behind.
-constexpr uint32_t g_maxQueuedOutputBytes = 128 * 1024;
+// Limit work per turn as well as bytes queued. A fast socket can empty while
+// pumping, and would otherwise let a clipboard burst monopolize the input loop.
+constexpr size_t g_chunkSize = 32 * 1024;
+constexpr size_t g_inputChunkSize = 8 * 1024;
+constexpr uint32_t g_maxQueuedOutputBytes = 64 * 1024;
+constexpr uint32_t g_inputBacklogBytes = 1024;
+constexpr size_t g_idlePacketBudget = 4;
+constexpr size_t g_inputPacketBudget = 1;
 constexpr double g_pumpIntervalSec = 0.004;
 
 void writeChunk(deskflow::IStream *stream, ClipboardID id, uint32_t sequence, uint8_t mark, const std::string &payload)
@@ -97,11 +102,12 @@ void StreamChunker::pump()
 
   try {
     const bool interactive = m_stream->interactive();
-    const size_t chunkSize = interactive ? 16 * 1024 : g_chunkSize;
-    const uint32_t backlog = interactive ? 32 * 1024 : g_maxQueuedOutputBytes;
+    const size_t chunkSize = interactive ? g_inputChunkSize : g_chunkSize;
+    const uint32_t backlog = interactive ? g_inputBacklogBytes : g_maxQueuedOutputBytes;
+    const size_t packetBudget = interactive ? g_inputPacketBudget : g_idlePacketBudget;
     size_t chunks = 0;
     while (!m_queue.empty()) {
-      if (m_stream->getOutputSize() >= backlog || chunks++ >= (interactive ? 3u : 16u)) {
+      if (m_stream->getOutputSize() >= backlog || chunks++ >= packetBudget) {
         schedule();
         return;
       }

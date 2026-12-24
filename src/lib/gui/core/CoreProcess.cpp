@@ -223,6 +223,14 @@ void CoreProcess::onProcessFinished(int exitCode, QProcess::ExitStatus)
     m_retryTimer.stop();
   }
 
+  if (exitCode == s_exitInputStall && m_processState == Started) {
+    qWarning("X11 input watchdog released stalled capture; restarting the core");
+    setProcessState(RetryPending);
+    m_retryTimer.setSingleShot(true);
+    m_retryTimer.start(kRetryDelay);
+    return;
+  }
+
   if (exitCode != s_exitSuccess) {
     setProcessState(Stopped);
     if (exitCode == s_exitDuplicate) {

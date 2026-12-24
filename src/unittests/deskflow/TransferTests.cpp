@@ -8,6 +8,7 @@
 #include "base/Log.h"
 #include "common/Settings.h"
 #include "deskflow/PacketStreamFilter.h"
+#include "deskflow/StreamChunker.h"
 #include "filetransfer/FileReceiveSession.h"
 #include "filetransfer/ReceiveDirectory.h"
 #include "filetransfer/ClipboardFiles.h"
@@ -120,6 +121,49 @@ private Q_SLOTS:
     Settings::setStateFile(m_temp.filePath("state.ini"));
     Settings::setValue(Settings::FileTransfer::ReceiveDir, m_temp.path());
     m_log.setFilter(LogLevel::Level::Error);
+  }
+
+  //! Verify interactive peers yield after a header and respect pending input.
+  void clipboardYieldsToInput()
+  {
+    struct Peer : ContinuousStream
+    {
+      uint32_t backlog = 0;
+      size_t packets = 0;
+      //! Count clipboard packets, discarding their payload.
+      void write(const void *, uint32_t) override { ++packets; }
+      //! @return Simulated number of bytes waiting to be written.
+      uint32_t getOutputSize() const override { return backlog; }
+    } slow, fast;
+    EventQueue events;
+    StreamChunker sender, other;
+    const std::string image(512 * 1024, 'a');
+    slow.noteInteractiveInput();
+    sender.sendClipboard(image, kClipboardClipboard, 1, &slow, &events);
+    QCOMPARE(slow.packets, size_t{1});
+    slow.backlog = 4096;
+    sender.sendClipboard(image, kClipboardSelection, 1, &slow, &events);
+    QCOMPARE(slow.packets, size_t{1});
+    other.sendClipboard(image, kClipboardClipboard, 1, &fast, &events);
+    QVERIFY(fast.packets > slow.packets);
+    sender.cancel();
+    other.cancel();
+  }
+
+  //! Large packets spanning multiple interactive batches remain readable.
+  void interactiveReceiveBudget()
+  {
+    EventQueue events;
+    ContinuousStream source;
+    PacketStreamFilter peer(&events, &source, false);
+    peer.noteInteractiveInput();
+    for (int i = 0; i < 3; ++i) {
+      const auto before = source.bytesRead;
+      events.dispatchEvent(Event(EventTypes::StreamInputReady, source.getEventTarget()));
+      QVERIFY(source.bytesRead - before <= 32 * 1024);
+    }
+    QVERIFY(peer.isReady());
+    QCOMPARE(peer.read(nullptr, ContinuousStream::packetSize), ContinuousStream::packetSize);
   }
 
   void perPeerMotionAndBarriers()

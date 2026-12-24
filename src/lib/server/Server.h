@@ -22,6 +22,7 @@
 #include "filetransfer/FileSend.h"
 #include "filetransfer/TransferProgress.h"
 #include "server/AndroidRecovery.h"
+#include "server/ClipboardSnapshot.h"
 #include "server/Config.h"
 #include "server/EdgeReturnGuard.h"
 #include <QJsonObject>
@@ -219,6 +220,9 @@ public:
   void onGameCapture(BaseClientProxy *sender, uint32_t sequence, bool captured);
   void registerPeerFiles(BaseClientProxy *sender, unsigned port);
   void onAndroidRecovery(BaseClientProxy *sender, const std::string &id, bool enabled);
+  //! Update file offers and clear the previous clipboard snapshot.
+  //! @param[in] sender Remote peer.
+  //! @param[in] message Serialized file control message.
   void onClipboardFileOffer(BaseClientProxy *sender, const std::string &message);
   //! Push local files to a named client (empty name = the only connected client).
   bool sendFilesTo(const std::string &clientName, const std::vector<std::string> &paths);
@@ -253,8 +257,12 @@ private:
   // returns the jump zone of the client
   int32_t getJumpZoneSize(const BaseClientProxy *) const;
 
-  // change the active screen
-  void switchScreen(BaseClientProxy *, int32_t x, int32_t y, bool forScreenSaver);
+  //! Switch input and restore eligible clipboard snapshots.
+  //! @param[in] dst Destination screen.
+  //! @param[in] x Horizontal destination coordinate in pixels.
+  //! @param[in] y Vertical destination coordinate in pixels.
+  //! @param[in] forScreensaver True when switching for screen saver activation.
+  void switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forScreensaver);
 
   // jump to screen
   void jumpToScreen(BaseClientProxy *);
@@ -337,7 +345,10 @@ private:
 
   // event handlers
   void handleShapeChanged(BaseClientProxy *client);
-  void handleClipboardGrabbed(const Event &event, BaseClientProxy *client);
+  //! Track clipboard ownership and invalidate pending remote data.
+  //! @param[in] event Clipboard grab with its sequence number.
+  //! @param[in] grabber Screen announcing ownership.
+  void handleClipboardGrabbed(const Event &event, BaseClientProxy *grabber);
   void handleClipboardChanged(const Event &event, BaseClientProxy *client);
   //! Retry primary clipboard push after X11 selection owner is ready (for Android).
   void schedulePrimaryClipboardRetry(ClipboardID id, uint32_t seqNum);
@@ -361,6 +372,10 @@ private:
   void handleLockCursorToScreenEvent(const Event &event);
 
   // event processing
+  //! Cache and publish completed clipboard content, suppressing mirrored bitmaps.
+  //! @param[in] sender Screen providing the clipboard.
+  //! @param[in] id Clipboard channel.
+  //! @param[in] seqNum Screen entry sequence for this copy.
   void onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, uint32_t seqNum);
   void onScreensaver(bool activated);
   void onKeyDown(KeyID, KeyModifierMask, KeyButton, const std::string &, const char *screens);
@@ -403,7 +418,7 @@ private:
 
   public:
     Clipboard m_clipboard;
-    std::string m_clipboardData;
+    deskflow::server::ClipboardSnapshot m_snapshot;
     std::string m_clipboardOwner;
     uint32_t m_clipboardSeqNum = 0;
   };

@@ -58,7 +58,10 @@ public:
 
   void onInfoChanged();
   bool onGrabClipboard(ClipboardID);
-  void onClipboardChanged(ClipboardID, const IClipboard *);
+  //! Queue a serialized clipboard without a second conversion.
+  //! @param[in] id Clipboard channel.
+  //! @param[in] data Serialized clipboard, moved into the sender.
+  void onClipboardChanged(ClipboardID id, std::string data);
   void sendClipboardFiles();
   void offerClipboardFiles(const std::string &paths, bool force = false);
   void sendFiles(const std::vector<std::string> &paths);

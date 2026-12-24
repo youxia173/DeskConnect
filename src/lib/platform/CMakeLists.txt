@@ -153,6 +153,7 @@ elseif(UNIX)
       XWindowsEventQueueBuffer.h
       XWindowsKeyState.cpp
       XWindowsKeyState.h
+      XInputWatchdog.h
       XWindowsScreen.cpp
       XWindowsScreen.h
       XWindowsMouseLocator.cpp

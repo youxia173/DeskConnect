@@ -81,7 +81,7 @@ Server::Server(ServerConfig &config, PrimaryClient *primaryClient, deskflow::Scr
       clipboard.m_clipboard.empty();
       clipboard.m_clipboard.close();
     }
-    clipboard.m_clipboardData = clipboard.m_clipboard.marshall();
+    clipboard.m_snapshot = {clipboard.m_clipboard.marshall(), clipboard.m_clipboardOwner};
   }
 
   // install event handlers
@@ -654,8 +654,9 @@ void Server::switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forSc
         if (id == kClipboardClipboard && m_fileClipboardActive) {
           continue;
         }
-        // Hackity hackity hack
-        if (m_clipboards[id].m_clipboard.marshall().size() > (m_maximumClipboardSize * 1024)) {
+        // Never serialize a large image again while the pointer is grabbed.
+        if (!m_clipboards[id].m_snapshot.shouldRestore(getName(m_active), m_active == m_primaryClient,
+                                                      getMaximumClipboardSizeBytes())) {
           continue;
         }
         m_active->setClipboard(id, &m_clipboards[id].m_clipboard);
@@ -1397,7 +1398,7 @@ void Server::handleClipboardGrabbed(const Event &event, BaseClientProxy *grabber
     }
     // Force a mismatch so the forthcoming DCLP always pushes, even when the
     // phone re-sends the same text that was already cached.
-    clipboard.m_clipboardData.clear();
+    clipboard.m_snapshot = {};
   }
 
   // Read the primary before changing any peer's system clipboard. An owner
@@ -1740,7 +1741,10 @@ void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, u
   }
 
   std::string data = clipboard.m_clipboard.marshall();
-  if (data.size() > m_maximumClipboardSize * 1024) {
+  if (data.size() > getMaximumClipboardSizeBytes()) {
+    // The clipboard was already replaced by getClipboard(). Invalidate the
+    // previous size as well so a later switch cannot bypass the limit.
+    clipboard.m_snapshot = {};
     LOG_WARN(
         "not sending clipboard data, size %zu bytes exceeds limit %zu KB", data.size(), m_maximumClipboardSize
     );
@@ -1778,6 +1782,8 @@ void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, u
     }
   }
   const bool hasContent = hasText || hasBitmap;
+  if (!hasContent)
+    clipboard.m_snapshot = {};
 
   // Primary Linux may report an empty marshall before ConvertSelection completes.
   // Do not treat that as a successful update (would block retries / wipe peers).
@@ -1814,17 +1820,30 @@ void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, u
     }
   };
 
-  // Primary retries and clipboard-manager ownership echoes must not republish
-  // unchanged data. Remote grabs clear m_clipboardData above, so a remote
-  // re-sync still applies its payload to all peers even if the text is equal.
-  const bool unchanged = (data == clipboard.m_clipboardData);
+  // Old single-clipboard clients can send their bitmap again as PRIMARY.
+  // Keep independent selections, including different images of the same size.
+  if (id == kClipboardSelection && hasBitmap && sender != m_primaryClient &&
+      m_clipboards[kClipboardClipboard].m_snapshot.mirrorsBitmap(getName(sender), seqNum, data)) {
+    clipboard.m_snapshot = {};
+    if (clipboard.m_clipboard.open(0)) {
+      clipboard.m_clipboard.empty();
+      clipboard.m_clipboard.close();
+    }
+    ackClipboardToSender();
+    LOG_DEBUG("ignored mirrored selection bitmap");
+    return;
+  }
+
+  // Clipboard-manager echoes must not republish an unchanged primary copy.
+  const bool unchanged = (data == clipboard.m_snapshot.data);
   if (unchanged && sender == m_primaryClient) {
     LOG_DEBUG("primary clipboard %u unchanged; skipping repeat push", static_cast<unsigned>(id));
     return;
   }
   LOG_INFO("screen \"%s\" updated clipboard %d (%zu bytes, text=%d bitmap=%d)",
            clipboard.m_clipboardOwner.c_str(), id, data.size(), hasText, hasBitmap);
-  clipboard.m_clipboardData = data;
+  const size_t publishedSize = data.size();
+  clipboard.m_snapshot = {std::move(data), getName(sender), seqNum, hasBitmap};
 
   // Clipboard-paste transfers are tied to clipboard content; menu Send files is not.
   if (id == kClipboardClipboard && m_fileSendFromClipboard) {
@@ -1845,7 +1864,8 @@ void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, u
     // Always dirty for companion→PC so primary/Windows get the text even when
     // marshalled bytes match a previous cache entry.
     client->setClipboardDirty(id, true);
-    LOG_INFO("pushing clipboard %u to \"%s\" (%zu bytes)", static_cast<unsigned>(id), getName(client).c_str(), data.size());
+    LOG_INFO("pushing clipboard %u to \"%s\" (%zu bytes)", static_cast<unsigned>(id), getName(client).c_str(),
+             publishedSize);
     client->setClipboard(id, &clipboard.m_clipboard);
     client->setClipboardDirty(id, false);
   }
@@ -2603,7 +2623,7 @@ void Server::onClipboardFileOffer(BaseClientProxy *sender, const std::string &me
       clipboard.m_clipboard.empty();
       clipboard.m_clipboard.close();
     }
-    clipboard.m_clipboardData = clipboard.m_clipboard.marshall();
+    clipboard.m_snapshot = {clipboard.m_clipboard.marshall(), clipboard.m_clipboardOwner};
     m_localClipboardFiles.clear();
     m_forceLocalFileOffer = false;
   }

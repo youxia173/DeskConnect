@@ -15,5 +15,7 @@ private Q_SLOTS:
   void clientCloseQueuesMessageWithoutWaitingForPeer();
   void immediateEdgeReturn();
   void gameShortcut();
+  //! Distinguish mirrored and independent images, text and incomplete offers.
+  void clipboardBitmapRouting();
   void gameMousePolicy();
 };

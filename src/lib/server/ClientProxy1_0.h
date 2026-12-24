@@ -70,6 +70,7 @@ private:
   void disconnect();
   void removeHandlers();
 
+  //! Dispatch complete messages, yielding after clipboard chunks during input.
   void handleData();
   void handleDisconnect();
   void handleWriteError();

@@ -26,6 +26,7 @@
 
 #include <X11/Xlib.h>
 
+class XInputWatchdog;
 class XWindowsClipboard;
 class XWindowsClipboardFiles;
 class XWindowsKeyState;
@@ -36,7 +37,12 @@ class EventQueueTimer;
 class XWindowsScreen : public PlatformScreen
 {
 public:
+  //! Initialize the display and monitor capture on the primary screen.
+  //! @param[in] displayName X display, or null for the default.
+  //! @param[in] isPrimary Whether this computer supplies physical input.
+  //! @param[in] events Input event loop, which must outlive this screen.
   XWindowsScreen(const char *displayName, bool isPrimary, IEventQueue *events);
+  //! Release any remaining grab before tearing down X11 and the monitor.
   ~XWindowsScreen() override;
 
   //! @name manipulators
@@ -53,6 +59,9 @@ public:
   // IPrimaryScreen overrides
   void reconfigure(uint32_t activeSides) override;
   uint32_t activeSides() override;
+  //! Move the cursor with bounded removal of stale motion events.
+  //! @param[in] x Root window X coordinate in pixels.
+  //! @param[in] y Root window Y coordinate in pixels.
   void warpCursor(int32_t x, int32_t y) override;
   uint32_t registerHotKey(KeyID key, KeyModifierMask mask) override;
   void unregisterHotKey(uint32_t id) override;
@@ -71,9 +80,13 @@ public:
 
   // IPlatformScreen overrides
   void enable() override;
+  //! Release local grabs before resetting the input method.
   void disable() override;
+  //! Restore local input and disarm the watchdog before synchronous queries.
   void enter() override;
+  //! @return True when capture is ready. Failure restores local input.
   bool canLeave() override;
+  //! Park the cursor and focus the capture window under watchdog protection.
   void leave() override;
   bool setClipboard(ClipboardID, const IClipboard *) override;
   void prepareDelayedFilePaste(deskflow::PastePull pullFiles,
@@ -139,6 +152,7 @@ private:
   void openIM();
 
   bool grabMouseAndKeyboard();
+  //! Release both grabs and hide the input window before stopping the watchdog.
   void releaseInputGrab();
   void onKeyPress(XKeyEvent &);
   void onKeyRelease(XKeyEvent &, bool isRepeat);
@@ -196,6 +210,8 @@ private:
 
   // true while XGrabPointer/XGrabKeyboard are held (primary off-screen)
   bool m_inputGrabbed = false;
+  std::unique_ptr<XInputWatchdog> m_watchdog;
+  EventQueueTimer *m_watchdogTimer = nullptr;
   QElapsedTimer m_captureLogTimer;
 
   uint32_t m_activeSides = 0;

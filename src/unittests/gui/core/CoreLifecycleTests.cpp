@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "gui/core/CoreProcess.h"
+#include "common/ExitCodes.h"
 #include "gui/widgets/StatusBar.h"
 #include <QApplication>
 #include <QLabel>
@@ -19,6 +20,21 @@ private Q_SLOTS:
   {
     QVERIFY(temp.isValid());
     Settings::setSettingsFile(temp.filePath("settings.ini"));
+  }
+
+  //! Recover a failed capture without overriding an explicit stop.
+  void inputWatchdogRestart()
+  {
+    ServerConfig config;
+    CoreProcess core(config);
+    core.setProcessState(State::Started);
+    core.onProcessFinished(s_exitInputStall, QProcess::NormalExit);
+    QCOMPARE(core.processState(), State::RetryPending);
+    QVERIFY(core.m_retryTimer.isActive());
+    core.setProcessState(State::Stopping);
+    core.onProcessFinished(s_exitInputStall, QProcess::NormalExit);
+    QCOMPARE(core.processState(), State::Stopped);
+    QVERIFY(!core.m_retryTimer.isActive());
   }
 
   void inputLatency()

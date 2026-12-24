@@ -61,7 +61,11 @@ public:
 
   // IScreen overrides
   void *getEventTarget() const override;
-  bool getClipboard(ClipboardID id, IClipboard *) const override;
+  //! Read the single Windows clipboard.
+  //! @param[in] id Requested channel.
+  //! @param[out] dst Destination for the native clipboard contents.
+  //! @return False for X11 PRIMARY or a failed read.
+  bool getClipboard(ClipboardID id, IClipboard *dst) const override;
   void getShape(int32_t &x, int32_t &y, int32_t &width, int32_t &height) const override;
   void getCursorPos(int32_t &x, int32_t &y) const override;
 
@@ -120,6 +124,7 @@ public:
   void prepareDelayedFilePaste(deskflow::PastePull pullFiles,
       std::function<std::vector<deskflow::FileOffer>()> listFiles) override;
   void clearDelayedFilePaste() override;
+  //! Report a lost Windows clipboard notification once on CLIPBOARD.
   void checkClipboards() override;
   void openScreensaver(bool notify) override;
   void closeScreensaver() override;
@@ -185,6 +190,7 @@ private: // HACK
   bool onMouseWheel(int32_t xDelta, int32_t yDelta);
   bool onScreensaver(bool activated);
   bool onDisplayChange();
+  //! Publish an external update on CLIPBOARD only.
   void onClipboardChange();
 
   // warp cursor without discarding queued events

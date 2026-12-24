@@ -8,6 +8,7 @@
 
 #include "common/Settings.h" // must include first
 
+#include "platform/XInputWatchdog.h"
 #include "platform/XWindowsScreen.h"
 
 #include "arch/Arch.h"
@@ -137,8 +138,14 @@ XWindowsScreen::XWindowsScreen(const char *displayName, bool isPrimary, IEventQu
       selectEvents(m_root);
     }
 
-    // prepare to use input methods
+    // Only progress on this event loop renews the watchdog, even with idle devices.
     openIM();
+    m_watchdog = std::make_unique<XInputWatchdog>();
+    m_watchdogTimer = m_events->newTimer(std::chrono::duration<double>(XInputWatchdog::heartbeat).count(), nullptr);
+    m_events->addHandler(EventTypes::Timer, m_watchdogTimer, [this](const auto &) {
+      if (m_inputGrabbed)
+        m_watchdog->arm();
+    });
   } else {
     // become impervious to server grabs
     XTestGrabControl(m_display, True);
@@ -170,6 +177,12 @@ XWindowsScreen::~XWindowsScreen()
   assert(s_screen != nullptr);
   assert(m_display != nullptr);
 
+  if (m_watchdogTimer) {
+    releaseInputGrab();
+    m_events->removeHandler(EventTypes::Timer, m_watchdogTimer);
+    m_events->deleteTimer(m_watchdogTimer);
+    m_watchdog.reset();
+  }
   clearDelayedFilePaste();
   m_events->adoptBuffer(nullptr);
   m_events->removeHandler(EventTypes::System, m_events->getSystemTarget());
@@ -221,16 +234,9 @@ void XWindowsScreen::enable()
 void XWindowsScreen::disable()
 {
   LOG_INFO("X11 input capture disable: grabbed=%d onScreen=%d", m_inputGrabbed, m_isOnScreen);
-  // release input context focus
-  if (m_ic != nullptr) {
-    XUnsetICFocus(m_ic);
-  }
-
-  // Explicitly release grabs then unmap. Relying on unmap alone has left
-  // systems briefly without local keyboard/mouse when the event loop stalls.
   releaseInputGrab();
-  XUnmapWindow(m_display, m_window);
-  XFlush(m_display);
+  if (m_ic != nullptr)
+    XUnsetICFocus(m_ic);
 
   // restore auto-repeat state
   if (!m_isPrimary && m_autoRepeat) {
@@ -243,8 +249,6 @@ void XWindowsScreen::enter()
   LOG_INFO("X11 input capture return begin: grabbed=%d", m_inputGrabbed);
   // Release local input before any synchronous focus/screensaver queries.
   releaseInputGrab();
-  XUnmapWindow(m_display, m_window);
-  XFlush(m_display);
   screensaver(false);
 
   // release input context focus
@@ -303,7 +307,16 @@ void XWindowsScreen::enter()
 
 bool XWindowsScreen::canLeave()
 {
+  // Resetting an external input method may wait for a reply. Do it while
+  // the user's keyboard and pointer still belong to the local desktop.
+  if (m_ic != nullptr) {
+    if (char *discarded = XmbResetIC(m_ic))
+      XFree(discarded);
+    m_filtered.clear();
+  }
   LOG_INFO("X11 input capture begin: mapping grab window");
+  if (m_watchdog)
+    m_watchdog->arm();
   // raise and show the window, required to grab mouse and keyboard
   XMapRaised(m_display, m_window);
   XFlush(m_display);
@@ -314,8 +327,6 @@ bool XWindowsScreen::canLeave()
     // swallow pointer events and make the desktop feel dead until something
     // else unmaps it.
     releaseInputGrab();
-    XUnmapWindow(m_display, m_window);
-    XFlush(m_display);
     LOG_WARN("can't grab mouse/keyboard; staying on primary screen");
     return false;
   }
@@ -351,15 +362,8 @@ void XWindowsScreen::leave()
   }
 
   // canLeave() already mapped + grabbed on primary; avoid a second grab race.
-  if (!m_inputGrabbed) {
+  if (!m_isPrimary)
     XMapRaised(m_display, m_window);
-    if (m_isPrimary && !grabMouseAndKeyboard()) {
-      releaseInputGrab();
-      XUnmapWindow(m_display, m_window);
-      XFlush(m_display);
-      LOG_WARN("leave without input grab");
-    }
-  }
 
   // save current focus
   XGetInputFocus(m_display, &m_lastFocus, &m_lastFocusRevert);
@@ -374,14 +378,21 @@ void XWindowsScreen::leave()
   // keyboard focus from changing under point-to-focus policies.
   if (m_isPrimary) {
     LOG_VERBOSE("parking cursor on leave: %+d, %+d", m_parkX, m_parkY);
-    warpCursor(m_parkX, m_parkY);
+    if (m_xi2detected) {
+      // XI2 supplies physical deltas. The synthetic warp generates no raw
+      // motion, so no round trip or queue drain is necessary here.
+      XWarpPointer(m_display, None, m_root, 0, 0, 0, 0, m_parkX, m_parkY);
+      XFlush(m_display);
+      m_xCursor = m_parkX;
+      m_yCursor = m_parkY;
+    } else {
+      warpCursor(m_parkX, m_parkY);
+    }
   }
 
   // set input context focus to our window
   if (m_ic != nullptr) {
-    XmbResetIC(m_ic);
     XSetICFocus(m_ic);
-    m_filtered.clear();
   }
 
   // now off screen
@@ -781,13 +792,16 @@ void XWindowsScreen::warpCursor(int32_t x, int32_t y)
   // warp mouse
   warpCursorNoFlush(x, y);
 
-  // remove all input events before and including warp
+  // Never consume key/button releases or follow a continuously growing queue.
+  constexpr int maxWarpMotions = 64;
+  constexpr qint64 warpBudgetMs = 4;
+  QElapsedTimer elapsed;
+  elapsed.start();
+  const int limit = std::min(maxWarpMotions, XEventsQueued(m_display, QueuedAlready));
   XEvent event;
-  while (XCheckMaskEvent(
-      m_display,
-      PointerMotionMask | ButtonPressMask | ButtonReleaseMask | KeyPressMask | KeyReleaseMask | KeymapStateMask, &event
-  )) {
-    // do nothing
+  for (int i = 0; i < limit && elapsed.elapsed() < warpBudgetMs; ++i) {
+    if (!XCheckMaskEvent(m_display, PointerMotionMask, &event))
+      break;
   }
 
   // save position as last position
@@ -2341,7 +2355,11 @@ void XWindowsScreen::releaseInputGrab()
   // Always call ungrab — X allows it even if we are not the grabber.
   XUngrabPointer(m_display, CurrentTime);
   XUngrabKeyboard(m_display, CurrentTime);
+  XUnmapWindow(m_display, m_window);
+  XFlush(m_display);
   m_inputGrabbed = false;
+  if (m_watchdog)
+    m_watchdog->disarm();
 }
 
 void XWindowsScreen::refreshKeyboard(XEvent *event)

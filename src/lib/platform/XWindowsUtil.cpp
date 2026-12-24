@@ -165,17 +165,20 @@ Time XWindowsUtil::getCurrentTime(Display *display, Window window)
   filter.m_window = window;
   filter.m_property = atom;
 
-  // wait for reply
-  XEvent xevent;
-  XIfEvent(display, &xevent, &XWindowsUtil::propertyNotifyPredicate, (XPointer)&filter);
-  assert(xevent.type == PropertyNotify);
-  assert(xevent.xproperty.window == window);
-  assert(xevent.xproperty.atom == atom);
+  // The property event, if generated, precedes the round-trip reply. Do not
+  // block input indefinitely on XIfEvent if the notification is missing.
+  XSync(display, False);
+  XEvent xevent{};
+  const bool received = XCheckIfEvent(display, &xevent, &XWindowsUtil::propertyNotifyPredicate, (XPointer)&filter);
 
   // restore event mask
   XSelectInput(display, window, attr.your_event_mask);
   XUnlockDisplay(display);
 
+  if (!received) {
+    LOG_WARN("missing X11 clipboard timestamp; using CurrentTime");
+    return CurrentTime;
+  }
   return xevent.xproperty.time;
 }
 

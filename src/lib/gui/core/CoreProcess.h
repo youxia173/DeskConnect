@@ -121,7 +121,10 @@ Q_SIGNALS:
   void missingKeyboardLayouts(const QString &layouts);
 
 private Q_SLOTS:
-  void onProcessFinished(int exitCode, QProcess::ExitStatus);
+  //! Process child termination and retry a stalled X11 core unless stopped by the user.
+  //! @param[in] exitCode Child exit code.
+  //! @param[in] status Child termination status.
+  void onProcessFinished(int exitCode, QProcess::ExitStatus status);
   void onProcessReadyReadStandardOutput();
   void onProcessReadyReadStandardError();
   void onCoreIpcMessageReceived(const QString &command, const QString &args);

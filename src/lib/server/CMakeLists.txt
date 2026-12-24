@@ -9,6 +9,7 @@ add_library(server STATIC
   android_recovery.qrc
   BaseClientProxy.cpp
   BaseClientProxy.h
+  ClipboardSnapshot.h
   ClientListener.cpp
   ClientListener.h
   ClientProxy.cpp

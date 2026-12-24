@@ -138,7 +138,12 @@ void ClientProxy1_0::handleData()
       return;
     }
 
-    // next message
+    // Yield at a clipboard packet boundary, including for older senders.
+    // A queued continuation preserves framing and runs behind pending input.
+    if (!memcmp(code, kMsgDClipboard, sizeof(code)) && getStream()->interactive() && getStream()->isReady()) {
+      m_events->addEvent(Event(EventTypes::StreamInputReady, getStream()->getEventTarget()));
+      break;
+    }
     n = getStream()->read(code, 4);
   }
 

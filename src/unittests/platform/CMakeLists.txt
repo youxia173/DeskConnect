@@ -44,6 +44,15 @@ elseif(UNIX)
 
   if (BUILD_X11_SUPPORT)
     create_test(
+      NAME XInputWatchdogTests
+      DEPENDS platform
+      LIBS base arch
+      SOURCE XInputWatchdogTests.cpp
+      WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+    )
+    set_tests_properties(XInputWatchdogTests PROPERTIES TIMEOUT 40)
+
+    create_test(
       NAME XWindowsClipboardTests
       DEPENDS platform
       LIBS base arch

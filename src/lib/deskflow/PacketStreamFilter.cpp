@@ -202,6 +202,9 @@ bool PacketStreamFilter::readMore()
 
   // read more data
   char buffer[4096];
+  constexpr uint32_t idleBudget = 256 * 1024;
+  constexpr uint32_t inputBudget = 32 * 1024;
+  const auto budget = interactive() ? inputBudget : idleBudget;
   uint32_t bytesRead = 0;
   uint32_t n = getStream()->read(buffer, sizeof(buffer));
   while (n > 0) {
@@ -217,7 +220,7 @@ bool PacketStreamFilter::readMore()
 
     // Yield to packet consumers and timers even if the peer continuously
     // fills the socket. Otherwise a fast transfer can starve all input.
-    if (bytesRead >= 256 * 1024) {
+    if (bytesRead >= budget) {
       m_events->addEvent(Event(EventTypes::StreamInputReady, getStream()->getEventTarget()));
       break;
     }
