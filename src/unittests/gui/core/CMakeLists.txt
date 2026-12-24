@@ -51,6 +51,13 @@ create_test(
 set_tests_properties(PeerFilesTests PROPERTIES TIMEOUT 90)
 
 create_test(
+  NAME VersionCheckerTests
+  DEPENDS gui
+  SOURCE VersionCheckerTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/gui"
+)
+
+create_test(
   NAME CoreLifecycleTests
   DEPENDS gui
   SOURCE CoreLifecycleTests.cpp

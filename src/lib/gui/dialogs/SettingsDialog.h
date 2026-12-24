@@ -32,6 +32,7 @@ public:
 
 Q_SIGNALS:
   void requestRemoveAllSettings();
+  void requestCheckUpdates();
   void requestSaveLog();
 
 protected:

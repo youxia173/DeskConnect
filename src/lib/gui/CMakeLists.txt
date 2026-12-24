@@ -93,6 +93,7 @@ add_library(${target} STATIC
   StyleUtils.h
   TlsUtility.cpp
   TlsUtility.h
+  ReleaseInfo.cpp
   VersionChecker.cpp
   VersionChecker.h
   config/Screen.cpp

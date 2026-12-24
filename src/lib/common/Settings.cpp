@@ -106,6 +106,11 @@ Settings::Settings(QObject *parent) : QObject(parent), m_settingsWatcher{new QFi
 
 void Settings::upgradeSettings()
 {
+  // Older installations implicitly opted out when the key was absent.
+  // Detect a fresh profile before writing any migration defaults.
+  if (!m_settings->contains(Gui::AutoUpdateCheck))
+    m_settings->setValue(Gui::AutoUpdateCheck, m_settings->allKeys().isEmpty());
+
   if (const auto logValue = m_settings->value(Settings::Log::Level).toString();
       !LogLevel::logLevelOptions().contains(logValue, Qt::CaseInsensitive))
     m_settings->setValue(Settings::Log::Level, defaultValue(Settings::Log::Level));

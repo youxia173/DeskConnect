@@ -388,7 +388,6 @@ private:
       Bluetooth::Enabled
     , Gui::Autohide
     , Gui::AutoStartCore
-    , Gui::AutoUpdateCheck
     , Gui::LaunchAtLogin
     , Gui::ShownFirstConnectedMessage
     , Gui::ShownServerFirstStartMessage
@@ -422,6 +421,7 @@ private:
     , Core::MouseLocator
     , Client::LanguageSync
     , FileTransfer::LimitSpeed
+    , Gui::AutoUpdateCheck
     , Gui::CloseToTray
     , Gui::CloseReminder
     , Gui::ShowVersionInTitle

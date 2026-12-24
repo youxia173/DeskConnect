@@ -451,7 +451,7 @@ void MainWindow::connectSlots()
   connect(m_logDock->toggleViewAction(), &QAction::toggled, this, &MainWindow::toggleLogVisible);
 
   connect(m_statusBar, &StatusBar::requestShowMyFingerprints, this, &MainWindow::showMyFingerprint);
-  connect(m_statusBar, &StatusBar::requestUpdateVersion, this, &MainWindow::openGetNewVersionUrl);
+  connect(m_statusBar, &StatusBar::requestUpdateVersion, this, [this] { m_versionChecker.showRelease(this); });
   connect(&m_versionChecker, &VersionChecker::updateFound, m_statusBar, &StatusBar::updateFound);
 
   connect(m_guiDupeChecker, &QLocalServer::newConnection, this, &MainWindow::onDuplicateInstanceConnected);
@@ -680,16 +680,12 @@ void MainWindow::openAboutDialog()
   about.exec();
 }
 
-void MainWindow::openGetNewVersionUrl() const
-{
-  QDesktopServices::openUrl(QUrl(kUrlDownload));
-}
-
 void MainWindow::openSettings()
 {
   auto dialog = SettingsDialog(this, m_serverConfig);
 
   connect(&dialog, &SettingsDialog::requestRemoveAllSettings, this, &MainWindow::clearSettings, Qt::UniqueConnection);
+  connect(&dialog, &SettingsDialog::requestCheckUpdates, &dialog, [this, &dialog] { m_versionChecker.checkLatest(&dialog); });
   connect(&dialog, &SettingsDialog::requestSaveLog, m_logDock->saveAction(), &QAction::trigger);
   if (dialog.exec() == QDialog::Accepted) {
     Settings::save();
@@ -886,11 +882,6 @@ void MainWindow::open()
   // hacky and fragile, so maybe there's a better approach.
   const auto kCriticalDialogDelay = 100;
   QTimer::singleShot(kCriticalDialogDelay, this, &messages::raiseCriticalDialog);
-
-  // Default: do not prompt or check for updates on first launch.
-  if (!Settings::value(Settings::Gui::AutoUpdateCheck).isValid()) {
-    Settings::setValue(Settings::Gui::AutoUpdateCheck, false);
-  }
 
   if (Settings::value(Settings::Gui::AutoUpdateCheck).toBool()) {
     m_versionChecker.checkLatest();

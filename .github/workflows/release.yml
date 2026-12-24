@@ -157,7 +157,11 @@ jobs:
             test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true || { echo 'Published release already exists; use a new tag'; exit 1; }
           else
             notes=(--generate-notes)
-            if [[ "$TAG" == *-bluetooth.* ]]; then notes=(--notes-file docs/releases/bluetooth-preview.md); fi
+            if [[ "$TAG" == *-bluetooth.* ]]; then
+              notes=(--notes-file docs/releases/bluetooth-preview.md)
+            elif [[ -s "docs/releases/$TAG.md" ]]; then
+              notes=(--notes-file "docs/releases/$TAG.md" --generate-notes)
+            fi
             gh release create "$TAG" --verify-tag --draft --title "DeskConnect $TAG" "${notes[@]}"
           fi
           gh release upload "$TAG" dist/* --clobber

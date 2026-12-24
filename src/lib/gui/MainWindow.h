@@ -113,7 +113,6 @@ private:
 
   void clearSettings();
   void openAboutDialog();
-  void openGetNewVersionUrl() const;
   void openSettings();
   void openBluetoothSettings();
   void startCore();

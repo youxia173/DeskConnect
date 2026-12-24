@@ -205,7 +205,8 @@ void StatusBar::setBtnFingerprintVisible(bool visible)
 
 void StatusBar::updateFound(const QString &version)
 {
-  m_btnUpdate->setVisible(true);
+  m_btnUpdate->setVisible(!version.isEmpty());
+  m_btnUpdate->setText(tr("发现新版本 v%1").arg(version));
   m_btnUpdate->setToolTip(tr("A new version v%1 is available").arg(version));
 }
 

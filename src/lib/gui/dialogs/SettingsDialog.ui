@@ -121,11 +121,24 @@
         </layout>
        </item>
        <item>
-        <widget class="QCheckBox" name="cbAutoUpdate">
-         <property name="text">
-          <string>Check for updates on startup</string>
-         </property>
-        </widget>
+        <layout class="QHBoxLayout" name="updateLayout">
+         <item>
+          <widget class="QCheckBox" name="cbAutoUpdate">
+           <property name="text">
+            <string>Check for updates on startup</string>
+           </property>
+           <property name="toolTip">
+            <string>启动时检查 GitHub 正式版，仅提示，不自动下载安装。</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btnCheckUpdates">
+           <property name="text"><string>立即检查更新</string></property>
+           <property name="autoDefault"><bool>false</bool></property>
+          </widget>
+         </item>
+        </layout>
        </item>
        <item>
         <widget class="QCheckBox" name="cbPreventSleep">

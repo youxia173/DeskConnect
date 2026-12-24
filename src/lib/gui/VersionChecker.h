@@ -7,31 +7,46 @@
 #pragma once
 
 #include <QObject>
-#include <QString>
+#include <QUrl>
 
 class QNetworkAccessManager;
-class QNetworkReply;
+class QWidget;
+
+struct ReleaseInfo
+{
+  QString version;
+  QString notes;
+  QString fileName;
+  QByteArray sha256;
+  qint64 size = 0;
+
+  enum class Package { WindowsMsi, Debian, AppImage, Unsupported };
+  static Package localPackage();
+  static ReleaseInfo fromGitHub(const QByteArray &json, Package package);
+  static ReleaseInfo fromChecksums(const QUrl &redirect, const QByteArray &data, Package package);
+  bool newerThan(const QString &installed) const;
+  QUrl downloadUrl() const;
+
+private:
+  static ReleaseInfo forTag(const QString &tag, Package package);
+};
 
 class VersionChecker : public QObject
 {
   Q_OBJECT
 public:
   explicit VersionChecker(QObject *parent = nullptr);
-  void checkLatest() const;
-public Q_SLOTS:
-  void replyFinished(QNetworkReply *reply);
+  void checkLatest(QWidget *parent = nullptr);
+  void showRelease(QWidget *parent);
+
 Q_SIGNALS:
   void updateFound(const QString &version);
+  void checkFinished();
 
 private:
-  static int compareVersions(const QString &left, const QString &right);
-
-  /**
-   * \brief Converts a string stage to a integer value
-   * \param stage The string containing the stage version
-   * \return An integer representation of the stage, the higher the number the
-   * more recent the version
-   */
-  static int getStageVersion(QString stage);
-  QNetworkAccessManager *m_network = nullptr;
+  void requestRelease(bool checksums);
+  QNetworkAccessManager *m_network;
+  ReleaseInfo m_release;
+  QString m_error;
+  bool m_checking = false;
 };

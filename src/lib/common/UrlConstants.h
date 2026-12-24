@@ -19,7 +19,7 @@ const auto kUrlApp = kUrlGitHub;
 const auto kUrlHelp = kUrlGitHub;
 const auto kUrlDownload = QStringLiteral("%1/releases").arg(kUrlGitHub);
 const auto kUrlWiki = kUrlGitHub;
-const auto kUrlUpdateCheck = QStringLiteral("https://api.%1/version").arg(kOrgDomain);
+const auto kUrlUpdateCheck = QStringLiteral("https://api.github.com/repos/youxia173/DeskConnect/releases/latest");
 
 #if defined(Q_OS_LINUX)
 const auto kUrlGnomeTrayFix = QStringLiteral("https://extensions.gnome.org/extension/615/appindicator-support/");
