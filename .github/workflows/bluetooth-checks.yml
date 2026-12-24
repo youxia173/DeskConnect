@@ -69,7 +69,7 @@ jobs:
           docker build -f deploy/docker/Dockerfile.linux -t deskconnect-bluetooth-builder .
           docker run --rm -e QT_QPA_PLATFORM=offscreen -e LANG=C.UTF-8 -v "$PWD:/source" deskconnect-bluetooth-builder bash -euc '
             git config --global --add safe.directory /source
-            cmake -S . -B build-bluetooth -G Ninja -DCMAKE_BUILD_TYPE=Release -DSKIP_BUILD_TESTS=ON -DENABLE_BLUETOOTH=${{ matrix.bluetooth }}
+            cmake -S . -B build-bluetooth -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/opt/qt -DSKIP_BUILD_TESTS=ON -DENABLE_BLUETOOTH=${{ matrix.bluetooth }}
             cmake --build build-bluetooth --parallel 4
             ctest --test-dir build-bluetooth/src/unittests --output-on-failure -R "^BluetoothTests$"
             QTDIR=/opt/qt BUILD_BIN="$PWD/build-bluetooth/bin" bash deploy/linux/make-portable.sh
