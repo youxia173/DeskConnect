@@ -26,6 +26,7 @@ add_library(net STATIC
   ISocketMultiplexerJob.h
   NetworkAddress.cpp
   NetworkAddress.h
+  ScreenRoute.h
   SecureListenSocket.cpp
   SecureListenSocket.h
   SecurityLevel.h

@@ -6,6 +6,7 @@
  */
 
 #include "SecureSocket.h"
+#include "ScreenRoute.h"
 #include "SecureUtils.h"
 #include "io/StreamFilter.h"
 #include <QHostAddress>
@@ -49,13 +50,13 @@ struct Ssl
 #include <sys/socket.h>
 #endif
 
-QJsonObject SecureSocket::peerRoute(deskflow::IStream *stream, bool direct)
+QJsonObject SecureSocket::peerRoute(deskflow::IStream *stream, bool screenSharing)
 {
   auto *filter = dynamic_cast<StreamFilter *>(stream);
   auto *socket = filter ? dynamic_cast<SecureSocket *>(filter->getStream()) : nullptr;
   if (!socket || socket->m_securityLevel != SecurityLevel::PeerAuth)
     return {};
-  std::scoped_lock guard(socket->ssl_mutex_);
+  std::unique_lock guard(socket->ssl_mutex_);
   if (!socket->m_secureReady || !socket->m_ssl || !socket->m_ssl->m_ssl)
     return {};
   auto *ssl = socket->m_ssl->m_ssl;
@@ -71,14 +72,14 @@ QJsonObject SecureSocket::peerRoute(deskflow::IStream *stream, bool direct)
     return {};
   const QHostAddress a(QHostAddress(reinterpret_cast<sockaddr *>(&local)).toIPv4Address());
   const QHostAddress b(QHostAddress(reinterpret_cast<sockaddr *>(&remote)).toIPv4Address());
-  if (!(direct && a.isLinkLocal() && b.isLinkLocal()) &&
-      (!a.isPrivateUse() || !b.isPrivateUse() || a.isLoopback() || b.isLoopback()))
+  if (!screenSharing && (!a.isPrivateUse() || !b.isPrivateUse() || a.isLoopback() || b.isLoopback()))
     return {};
   const auto *certificate = SSL_get0_peer_certificate(ssl);
   if (!certificate)
     return {};
   const auto pin = deskflow::sslCertFingerprint(certificate, QCryptographicHash::Sha256);
-  if (!pin.isValid())
+  guard.unlock(); // Do not hold the input stream lock while enumerating network interfaces.
+  if (!pin.isValid() || (screenSharing && !deskflow::screenRouteAllowed(a, b)))
     return {};
   return {{"local", a.toString()}, {"ip", b.toString()}, {"pin", QString::fromLatin1(pin.data.toHex())}};
 }

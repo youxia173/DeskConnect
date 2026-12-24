@@ -12,6 +12,7 @@
 #include <cmath>
 #include <QPainter>
 #include "gui/share/ScreenPanel.h"
+#include "net/ScreenRoute.h"
 #include "net/SecureUtils.h"
 #include <QApplication>
 #include <QComboBox>
@@ -31,10 +32,55 @@
 #include <windows.h>
 #endif
 
+static QHostAddress screenTestAddress()
+{
+  QHostAddress fallback;
+  for (const auto &nic : QNetworkInterface::allInterfaces()) {
+    if (!nic.flags().testFlag(QNetworkInterface::IsRunning))
+      continue;
+    for (const auto &entry : nic.addressEntries()) {
+      const auto ip = entry.ip();
+      if (ip.isLinkLocal() || !deskflow::screenRouteAllowed(ip, ip))
+        continue;
+      if (nic.type() == QNetworkInterface::Wifi || nic.type() == QNetworkInterface::Ethernet)
+        return ip;
+      fallback = ip;
+    }
+  }
+  return fallback;
+}
+
 class ScreenShareTests : public QObject
 {
   Q_OBJECT
 private Q_SLOTS:
+  void screenRoutePolicy()
+  {
+    const QHostAddress local("40.40.105.105"), peer("40.40.105.156");
+    QNetworkAddressEntry entry;
+    entry.setIp(local);
+    entry.setPrefixLength(24);
+    QVERIFY(deskflow::screenSubnetContains(entry, local, peer));
+    QVERIFY(!deskflow::screenSubnetContains(entry, local, QHostAddress("40.40.106.156")));
+    QVERIFY(!deskflow::screenSubnetContains(entry, local, QHostAddress("40.40.105.255")));
+    QVERIFY(!deskflow::screenSubnetContains(entry, local, QHostAddress("40.40.105.0")));
+    QVERIFY(!deskflow::screenSubnetContains(entry, peer, local));
+    entry.setIp(peer);
+    QVERIFY(deskflow::screenSubnetContains(entry, peer, local));
+    for (int prefix : {0, 25, 32}) {
+      entry.setPrefixLength(prefix);
+      QVERIFY(!deskflow::screenSubnetContains(entry, peer, local));
+    }
+    entry.setPrefixLength(23);
+    QVERIFY(deskflow::screenSubnetContains(entry, peer, QHostAddress("40.40.104.105")));
+    QVERIFY(deskflow::screenRouteAllowed(QHostAddress("10.2.1.5"), QHostAddress("192.168.1.7")));
+    QVERIFY(deskflow::screenRouteAllowed(QHostAddress("169.254.248.1"), QHostAddress("169.254.248.2")));
+    for (const auto *ip : {"127.0.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "10.1.2.3", "169.254.248.1"}) {
+      QVERIFY(!deskflow::screenRouteAllowed(local, QHostAddress(ip)));
+      QVERIFY(!deskflow::screenRouteAllowed(QHostAddress(ip), local));
+    }
+  }
+
   void videoRoundTrip()
   {
     if (!VideoCodec::available())
@@ -886,15 +932,9 @@ private Q_SLOTS:
     QFETCH(bool, legacyHost);
     if (QGuiApplication::platformName() != "offscreen")
       QSKIP("Capture only a synthetic offscreen desktop");
-    QHostAddress ip;
-    for (const auto &address : QNetworkInterface::allAddresses()) {
-      if (address.protocol() == QAbstractSocket::IPv4Protocol && address.isPrivateUse() && !address.isLoopback()) {
-        ip = address;
-        break;
-      }
-    }
+    const auto ip = screenTestAddress();
     if (ip.isNull())
-      QSKIP("No private IPv4 interface");
+      QSKIP("No suitable IPv4 interface for native screen sharing");
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
     Settings::setSettingsFile(temp.filePath("settings.ini"));
@@ -1034,14 +1074,9 @@ private Q_SLOTS:
   {
     if (QGuiApplication::platformName() != "offscreen" || !VideoCodec::available())
       QSKIP("H.264 offscreen only");
-    QHostAddress ip;
-    for (const auto &addr : QNetworkInterface::allAddresses())
-      if (addr.protocol() == QAbstractSocket::IPv4Protocol && addr.isPrivateUse() && !addr.isLoopback()) {
-        ip = addr;
-        break;
-      }
+    const auto ip = screenTestAddress();
     if (ip.isNull())
-      QSKIP("No private IPv4 interface");
+      QSKIP("No suitable IPv4 interface for native screen sharing");
     QTemporaryDir temp;
     Settings::setSettingsFile(temp.filePath("settings.ini"));
     Settings::setStateFile(temp.filePath("state.ini"));
@@ -1089,14 +1124,9 @@ private Q_SLOTS:
 
   void transport()
   {
-    QHostAddress ip;
-    for (const auto &addr : QNetworkInterface::allAddresses())
-      if (addr.protocol() == QAbstractSocket::IPv4Protocol && addr.isPrivateUse() && !addr.isLoopback()) {
-        ip = addr;
-        break;
-      }
+    const auto ip = screenTestAddress();
     if (ip.isNull())
-      QSKIP("No private IPv4 interface");
+      QSKIP("No suitable IPv4 interface for native screen sharing");
     QTemporaryDir temp;
     const auto local = temp.filePath("local.pem"), other = temp.filePath("other.pem");
     auto route = [ip](const QString &path) {

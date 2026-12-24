@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "ScreenLink.h"
+#include "net/ScreenRoute.h"
 #include "VideoCodec.h"
 #include <QNetworkDatagram>
 #include "ShareQuality.h"
@@ -55,12 +56,8 @@ bool ScreenLink::start(const QJsonObject &route, const QString &pem, bool share)
   const QHostAddress local(route["local"].toString());
   m_remote = QHostAddress(route["ip"].toString());
   m_pin = route["pin"].toString().toLatin1();
-  auto lan = [](QHostAddress address) {
-    return address.protocol() == QAbstractSocket::IPv4Protocol && !address.isLoopback() &&
-           (address.isPrivateUse() || address.isLinkLocal());
-  };
   QFile file(pem);
-  if (!lan(local) || !lan(m_remote) || m_pin.size() != 64 || !file.open(QIODevice::ReadOnly))
+  if (!deskflow::screenRouteAllowed(local, m_remote) || m_pin.size() != 64 || !file.open(QIODevice::ReadOnly))
     return false;
   const auto bytes = file.readAll();
   const auto certs = QSslCertificate::fromData(bytes);
@@ -398,7 +395,7 @@ void ScreenLink::acceptViewer(QSslSocket *s)
         QHostAddress(route["local"].toString()) == s->localAddress())
       pins.insert(route["pin"].toString().toLatin1());
   }
-  if (pins.isEmpty() || m_peers.size() >= 8) {
+  if (pins.isEmpty() || m_peers.size() >= 8 || !deskflow::screenRouteAllowed(s->localAddress(), s->peerAddress())) {
     s->abort();
     s->deleteLater();
     return;
