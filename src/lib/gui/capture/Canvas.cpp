@@ -6,6 +6,7 @@
 #include <QClipboard>
 #include <QColorDialog>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QGridLayout>
 #include <QInputDialog>
@@ -18,6 +19,8 @@
 #include <QScreen>
 #include <QSlider>
 #include <QStandardPaths>
+#include <QTimer>
+#include <QWheelEvent>
 #include <QWidgetAction>
 #include <QWindow>
 #include <array>
@@ -51,6 +54,37 @@ class Pin final : public QWidget
   QImage image;
   QPoint offset;
   QSize original;
+  QSize zoomBase;
+  qreal scale = 1, targetScale = 1;
+  QPointF anchor, fraction;
+  bool anchored = false;
+  QTimer zoomTimer;
+  QElapsedTimer frameTime;
+
+  void stopZoom()
+  {
+    zoomTimer.stop();
+    targetScale = scale;
+    anchored = false;
+  }
+
+  void advanceZoom()
+  {
+    // Coalesce wheel bursts without restarting an animation on every event.
+    const auto elapsed = frameTime.restart();
+    scale += (targetScale - scale) * (1.0 - std::exp(-elapsed / 32.0));
+    if (std::abs(targetScale - scale) * qMax(zoomBase.width(), zoomBase.height()) < 0.4) {
+      scale = targetScale;
+      zoomTimer.stop();
+    }
+    // Use the original size and a fixed image point. Never feed rounded window
+    // coordinates back into the next frame or move and resize separately.
+    const QSize next = (zoomBase * scale).expandedTo(QSize(1, 1));
+    const QPointF pivot(fraction.x() * next.width(), fraction.y() * next.height());
+    const QRect bounds((anchor - pivot).toPoint(), next);
+    if (bounds != geometry())
+      setGeometry(bounds);
+  }
 
 public:
   Pin(QImage img, QPoint pos)
@@ -59,6 +93,7 @@ public:
   {
     setAttribute(Qt::WA_DeleteOnClose);
     setAttribute(Qt::WA_QuitOnClose, false);
+    setAttribute(Qt::WA_OpaquePaintEvent);
     auto *s = QGuiApplication::screenAt(pos);
     if (!s)
       s = QGuiApplication::primaryScreen();
@@ -67,7 +102,11 @@ public:
     auto size = original;
     if (size.width() > area.width() || size.height() > area.height())
       size.scale(area.size(), Qt::KeepAspectRatio);
-    resize(size.expandedTo(QSize(1, 1)));
+    zoomBase = size.expandedTo(QSize(1, 1));
+    resize(zoomBase);
+    zoomTimer.setTimerType(Qt::PreciseTimer);
+    zoomTimer.setInterval(qBound(8, qRound(1000.0 / qMax(60.0, s->refreshRate())), 16));
+    connect(&zoomTimer, &QTimer::timeout, this, &Pin::advanceZoom);
     move(
         qBound(area.left(), pos.x(), area.right() - width() + 1),
         qBound(area.top(), pos.y(), area.bottom() - height() + 1)
@@ -78,6 +117,8 @@ public:
   void paintEvent(QPaintEvent *) override
   {
     QPainter p(this);
+    if (image.hasAlphaChannel())
+      p.fillRect(rect(), palette().window());
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.drawImage(rect(), image);
     p.setPen(QColor("#20c3ac"));
@@ -85,15 +126,28 @@ public:
   }
   void wheelEvent(QWheelEvent *e) override
   {
-    const auto factor = e->angleDelta().y() > 0 ? 1.15 : 1 / 1.15;
-    const auto next = size() * factor;
-    if (qMax(next.width(), next.height()) < 32 || qMax(next.width(), next.height()) > 16384)
+    const qreal steps = e->pixelDelta().isNull() ? e->angleDelta().y() / 120.0 : e->pixelDelta().y() / 100.0;
+    if (steps == 0 || e->buttons().testFlag(Qt::LeftButton)) {
+      e->ignore();
       return;
-    move(pos() + (e->position() * (1 - factor)).toPoint());
-    resize(next.expandedTo(QSize(1, 1)));
+    }
+    e->accept();
+    const qreal extent = qMax(zoomBase.width(), zoomBase.height());
+    targetScale = qBound(qMin(1.0, 32.0 / extent), targetScale * std::pow(1.15, steps), 16384.0 / extent);
+    if (!anchored || anchor != e->globalPosition()) {
+      anchor = e->globalPosition();
+      const auto local = anchor - geometry().topLeft();
+      fraction = QPointF(local.x() / width(), local.y() / height());
+      anchored = true;
+    }
+    if (!zoomTimer.isActive() && scale != targetScale) {
+      frameTime.start();
+      zoomTimer.start();
+    }
   }
   void mousePressEvent(QMouseEvent *e) override
   {
+    stopZoom();
     if (e->button() == Qt::LeftButton) {
       offset = e->globalPosition().toPoint() - pos();
       if (windowHandle() && QGuiApplication::platformName().startsWith("wayland"))
@@ -102,7 +156,11 @@ public:
       QMenu menu;
       menu.addAction("复制", [this] { copyImage(image); });
       menu.addAction("保存 PNG…", [this] { saveImage(this, image); });
-      menu.addAction("恢复大小", [this] { resize(original); });
+      menu.addAction("恢复大小", [this] {
+        zoomBase = original;
+        scale = targetScale = 1;
+        resize(original);
+      });
       menu.addAction("关闭贴图", this, &QWidget::close);
       menu.exec(e->globalPosition().toPoint());
     }
@@ -127,10 +185,13 @@ public:
   }
 };
 
-void pin(const QImage &image, QPoint position)
+QWidget *pin(const QImage &image, QPoint position)
 {
-  if (!image.isNull())
-    (new Pin(image, position))->show();
+  if (image.isNull())
+    return nullptr;
+  auto *window = new Pin(image, position);
+  window->show();
+  return window;
 }
 
 Canvas::Canvas(QImage screen, QRect geometry)

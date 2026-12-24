@@ -8,7 +8,7 @@
 #include <QWidget>
 
 namespace capture {
-void pin(const QImage &image, QPoint position);
+QWidget *pin(const QImage &image, QPoint position);
 void copyImage(const QImage &image);
 
 class Canvas final : public QWidget

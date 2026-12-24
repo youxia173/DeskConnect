@@ -10,6 +10,14 @@ create_test(
 set_tests_properties(BluetoothTests PROPERTIES TIMEOUT 60)
 
 create_test(
+  NAME PinZoomTests
+  DEPENDS gui
+  SOURCE PinZoomTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/gui"
+)
+set_tests_properties(PinZoomTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+create_test(
   NAME LinuxLoginSessionTests
   DEPENDS gui
   SOURCE LinuxLoginSessionTests.cpp
