@@ -23,6 +23,7 @@ public:
   explicit StatusBar(QWidget *parent = nullptr);
   void setStatus(ConnectionState connectionState, ProcessState processState, bool isServer);
   void setServerClients(const QStringList &clients);
+  void setInputRtt(quint32 microseconds);
   void setSecurityIconVisible(bool visible);
   void setConnectionInterval(int newInterval);
   bool securityIconVisible() const;
@@ -45,6 +46,8 @@ private:
   QPushButton *m_btnFingerprint = nullptr;
   QLabel *m_lblSecurityIcon = nullptr;
   QLabel *m_lblStatus = nullptr;
+  QLabel *m_inputLatency = nullptr;
+  QTimer *m_latencyExpiry = nullptr;
   QPushButton *m_btnUpdate = nullptr;
   bool m_encrypted = false;
   QString m_securityLevel;

@@ -100,6 +100,7 @@ Q_SIGNALS:
   void secureSocket(bool enabled);
   void daemonIpcClientConnectionFailed();
   void peerBind(const QString &address);
+  void inputRttChanged(quint32 microseconds);
   void screenOffer(const QByteArray &offer);
   void screenRoutes(const QByteArray &routes);
   void peerRoster(const QByteArray &roster);

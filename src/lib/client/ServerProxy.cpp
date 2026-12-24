@@ -31,6 +31,7 @@
 #include "filetransfer/FileTransfer.h"
 #include "filetransfer/TransferProgress.h"
 #include "io/IStream.h"
+#include "io/StreamFilter.h"
 
 #include <QFileInfo>
 #include <QString>
@@ -66,6 +67,10 @@ ServerProxy::ServerProxy(Client *client, deskflow::IStream *stream, IEventQueue 
 
 ServerProxy::~ServerProxy()
 {
+  if (m_latencyTimer) {
+    m_events->removeHandler(EventTypes::Timer, m_latencyTimer);
+    m_events->deleteTimer(m_latencyTimer);
+  }
   m_entered = false;
   updateGameProbe();
   if (m_clipboardFiles) {
@@ -183,6 +188,14 @@ ServerProxy::ConnectionResult ServerProxy::parseHandshakeMessage(const uint8_t *
     }
 
     m_client->handshakeComplete();
+    // Sample independently of input and heartbeat processing. No wire protocol changes.
+    auto *filter = dynamic_cast<StreamFilter *>(m_stream);
+    if (auto *socket = filter ? dynamic_cast<TCPSocket *>(filter->getStream()) : nullptr) {
+      m_latencyTimer = m_events->newTimer(1.0, nullptr);
+      m_events->addHandler(EventTypes::Timer, m_latencyTimer, [socket](const auto &) {
+        ipcSendToClient("inputRttUs", QString::number(socket->roundTripUs()));
+      });
+    }
   }
 
   else if (memcmp(code, kMsgCResetOptions, 4) == 0) {

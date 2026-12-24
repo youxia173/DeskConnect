@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "gui/core/CoreProcess.h"
+#include "gui/widgets/StatusBar.h"
 #include <QApplication>
+#include <QLabel>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -17,6 +19,44 @@ private Q_SLOTS:
   {
     QVERIFY(temp.isValid());
     Settings::setSettingsFile(temp.filePath("settings.ini"));
+  }
+
+  void inputLatency()
+  {
+    ServerConfig config;
+    CoreProcess core(config);
+    StatusBar bar;
+    connect(&core, &CoreProcess::inputRttChanged, &bar, &StatusBar::setInputRtt);
+    auto *label = bar.findChild<QLabel *>("inputLatency");
+    QVERIFY(label && label->isHidden());
+    auto sample = [&](const QString &us, const QString &value, const QString &color) {
+      core.onCoreIpcMessageReceived("inputRttUs", us);
+      QCOMPARE(label->text(), QString("键鼠延迟 ") + value);
+      QCOMPARE(label->property("latencyColor").toString(), color);
+    };
+    bar.setStatus(ConnectionState::Connected, State::Started, false);
+    QVERIFY(!label->isHidden());
+    QVERIFY(label->text().endsWith("--"));
+    sample("480", "<1 ms", "#65e4a2");
+    sample("50000", "50 ms", "#65e4a2");
+    sample("50001", "51 ms", "#ffd36a");
+    sample("100000", "100 ms", "#ffd36a");
+    sample("100001", "101 ms", "#ff8585");
+    sample("invalid", "--", "#c2c9d4");
+    sample("6200", "7 ms", "#65e4a2");
+    QTRY_VERIFY_WITH_TIMEOUT(label->text().endsWith("--"), 5000);
+    sample("2000", "2 ms", "#65e4a2");
+    bar.setStatus(ConnectionState::Disconnected, State::Started, false);
+    QVERIFY(label->isHidden());
+    core.onCoreIpcMessageReceived("inputRttUs", "89000");
+    bar.setStatus(ConnectionState::Connected, State::Started, false);
+    QVERIFY(label->text().endsWith("--"));
+    bar.setStatus(ConnectionState::Connected, State::Started, true);
+    QVERIFY(label->isHidden());
+    Settings::setValue(Settings::Bluetooth::Enabled, true);
+    bar.setStatus(ConnectionState::Connected, State::Started, false);
+    QVERIFY(label->isHidden());
+    Settings::setValue(Settings::Bluetooth::Enabled, false);
   }
 
   void coalesceRestarts()

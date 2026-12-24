@@ -180,6 +180,7 @@ add_library(${target} STATIC
   widgets/SearchWidget.cpp
   widgets/StatusBar.cpp
   widgets/StatusBar.h
+  widgets/LatencyLabel.h
   widgets/TrashScreenWidget.cpp
   widgets/TrashScreenWidget.h
   widgets/SettingsDialogButtonBox.cpp

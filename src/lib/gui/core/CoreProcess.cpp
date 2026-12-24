@@ -790,6 +790,8 @@ void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString
       return;
     }
     setConnectionState(state);
+  } else if (command == "inputRttUs") {
+    Q_EMIT inputRttChanged(args.toUInt());
   } else if (command == "peerBind") {
     Q_EMIT peerBind(args);
   } else if (command == "screenOffer") {

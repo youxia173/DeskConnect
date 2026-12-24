@@ -54,6 +54,8 @@ public:
   bool isFatal() const override;
   uint32_t getSize() const override;
   uint32_t getOutputSize() const override;
+  // Smoothed RTT of this connection from the OS, or zero if unavailable.
+  uint32_t roundTripUs() const;
 
   // IDataSocket overrides
   void connect(const NetworkAddress &) override;

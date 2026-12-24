@@ -5,6 +5,7 @@
  */
 
 #include "StatusBar.h"
+#include "LatencyLabel.h"
 #include "common/Constants.h"
 #include "common/Settings.h"
 
@@ -18,6 +19,8 @@ StatusBar::StatusBar(QWidget *parent)
       m_btnFingerprint{new QPushButton(this)},
       m_lblSecurityIcon{new QLabel(this)},
       m_lblStatus{new QLabel(this)},
+      m_inputLatency{new QLabel(this)},
+      m_latencyExpiry{new QTimer(this)},
       m_btnUpdate{new QPushButton(this)},
       m_retryTimer{new QTimer(this)}
 {
@@ -38,7 +41,19 @@ StatusBar::StatusBar(QWidget *parent)
   insertPermanentWidget(1, m_lblSecurityIcon);
 
   m_lblStatus->setText(tr("%1 is not running").arg(kAppName));
+  m_lblStatus->setMinimumWidth(0);
+  m_lblStatus->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
   insertPermanentWidget(2, m_lblStatus, 1);
+
+  m_inputLatency->setObjectName("inputLatency");
+  m_inputLatency->setTextFormat(Qt::PlainText);
+  m_inputLatency->setAlignment(Qt::AlignCenter);
+  m_inputLatency->setMinimumWidth(fontMetrics().horizontalAdvance(tr("键鼠延迟 999 ms")) + 22);
+  m_inputLatency->hide();
+  insertPermanentWidget(3, m_inputLatency);
+  m_latencyExpiry->setSingleShot(true);
+  m_latencyExpiry->setInterval(4000);
+  connect(m_latencyExpiry, &QTimer::timeout, this, [this] { setInputRtt(0); });
 
   m_btnUpdate->setVisible(false);
   m_btnUpdate->setFlat(true);
@@ -46,7 +61,7 @@ StatusBar::StatusBar(QWidget *parent)
   m_btnUpdate->setIcon(QIcon::fromTheme(QStringLiteral("software-updates-release")));
   m_btnUpdate->setFixedHeight(btnHeight);
   m_btnUpdate->setIconSize(iconSize);
-  insertPermanentWidget(3, m_btnUpdate);
+  insertPermanentWidget(4, m_btnUpdate);
   connect(m_btnUpdate, &QPushButton::clicked, this, &StatusBar::requestUpdateVersion);
 
   m_retryTimer->setInterval(1000);
@@ -57,9 +72,34 @@ StatusBar::StatusBar(QWidget *parent)
   adjustSize();
 }
 
+void StatusBar::setInputRtt(quint32 microseconds)
+{
+  if (m_inputLatency->isHidden())
+    return;
+  const auto ms = microseconds ? (qint64(microseconds) + 999) / 1000 : -1;
+  setLatencyColor(m_inputLatency, ms);
+  if (microseconds) {
+    m_latencyExpiry->start();
+    m_inputLatency->setText(microseconds < 1000 ? tr("键鼠延迟 <1 ms") : tr("键鼠延迟 %1 ms").arg(ms));
+  } else {
+    m_latencyExpiry->stop();
+    m_inputLatency->setText(tr("键鼠延迟 --"));
+  }
+}
+
 // clang-format off
 void StatusBar::setStatus(ConnectionState connectionState, ProcessState processState, bool isServer)
 {
+  const bool showLatency = !isServer && processState == ProcessState::Started &&
+                           connectionState == ConnectionState::Connected &&
+                           !Settings::value(Settings::Bluetooth::Enabled).toBool();
+  if (showLatency && m_inputLatency->isHidden()) {
+    m_inputLatency->show();
+    setInputRtt(0);
+  } else if (!showLatency) {
+    m_latencyExpiry->stop();
+    m_inputLatency->hide();
+  }
   if (m_retryTimer->isActive())
     m_retryTimer->stop();
   setSecurityIconVisible(false);
@@ -178,6 +218,7 @@ void StatusBar::changeEvent(QEvent *e)
 
 void StatusBar::updateText()
 {
+  m_inputLatency->setToolTip(tr("键鼠连接的 TCP 往返延迟（RTT），每秒采样。绿色 ≤ 50 ms，黄色 51–100 ms，红色 > 100 ms。"));
   m_btnFingerprint->setToolTip(tr("View local fingerprint"));
   m_btnUpdate->setText(tr("Update available"));
   setSecurityLevel(m_securityLevel);

@@ -20,6 +20,13 @@
 #include <cstdlib>
 #include <cstring>
 
+#if defined(Q_OS_WIN)
+#include <mstcpip.h>
+#elif defined(Q_OS_LINUX)
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#endif
+
 static const std::size_t s_maxInputBufferSize = 1024 * 1024;
 
 //
@@ -260,6 +267,26 @@ uint32_t TCPSocket::getOutputSize() const
 {
   Lock lock(&m_mutex);
   return m_outputBuffer.getSize();
+}
+
+uint32_t TCPSocket::roundTripUs() const
+{
+  Lock lock(&m_mutex);
+  if (!m_socket || !m_connected)
+    return 0;
+#if defined(Q_OS_WIN) && defined(SIO_TCP_INFO)
+  TCP_INFO_v0 info{};
+  DWORD version = 0, size = 0;
+  if (WSAIoctl(m_socket->m_socket, SIO_TCP_INFO, &version, sizeof(version), &info, sizeof(info),
+               &size, nullptr, nullptr) == 0 && size >= sizeof(info))
+    return info.RttUs;
+#elif defined(Q_OS_LINUX)
+  tcp_info info{};
+  socklen_t size = sizeof(info);
+  if (getsockopt(m_socket->m_fd, IPPROTO_TCP, TCP_INFO, &info, &size) == 0)
+    return info.tcpi_rtt;
+#endif
+  return 0;
 }
 
 void TCPSocket::connect(const NetworkAddress &addr)

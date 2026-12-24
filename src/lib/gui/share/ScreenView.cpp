@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 #include "ScreenView.h"
 #include "ScreenLink.h"
+#include "gui/widgets/LatencyLabel.h"
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QGuiApplication>
@@ -249,12 +250,7 @@ void ScreenView::updateLatency()
 {
   const bool stale = m_lastDraw.isValid() && m_lastDraw.elapsed() > 3000;
   const auto ms = stale ? -1 : m_latencyMs;
-  const QString color = ms < 0 ? "#c2c9d4" : ms <= 50 ? "#65e4a2" : ms <= 100 ? "#ffd36a" : "#ff8585";
-  if (m_latency->property("latencyColor").toString() != color) {
-    m_latency->setProperty("latencyColor", color);
-    m_latency->setStyleSheet(QStringLiteral("QLabel#screenLatency { background:#171c26; color:%1;"
-                                           "border-radius:4px; padding:2px 6px; font-weight:600; }").arg(color));
-  }
+  setLatencyColor(m_latency, ms);
   m_latency->setText(stale ? tr("等待画面") : ms < 0 ? tr("延迟 --") : tr("延迟 %1 ms").arg(ms));
 }
 
