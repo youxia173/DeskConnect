@@ -63,3 +63,11 @@ create_test(
   SOURCE CoreLifecycleTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/gui"
 )
+
+create_test(
+  NAME ClipboardProgressTests
+  DEPENDS gui
+  SOURCE ClipboardProgressTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/gui"
+)
+set_tests_properties(ClipboardProgressTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

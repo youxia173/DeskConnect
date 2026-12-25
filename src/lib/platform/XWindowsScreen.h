@@ -26,6 +26,7 @@
 
 #include <X11/Xlib.h>
 
+class XClipboardReader;
 class XInputWatchdog;
 class XWindowsClipboard;
 class XWindowsClipboardFiles;
@@ -52,7 +53,11 @@ public:
 
   // IScreen overrides
   void *getEventTarget() const final;
-  bool getClipboard(ClipboardID id, IClipboard *) const override;
+  //! Copy our own clipboard or a completed external snapshot without waiting for its owner.
+  //! @param[in] id Clipboard or primary selection.
+  //! @param[out] clipboard Destination for the available formats.
+  //! @return False while the external selection is pending or invalid.
+  bool getClipboard(ClipboardID id, IClipboard *clipboard) const override;
   void getShape(int32_t &x, int32_t &y, int32_t &width, int32_t &height) const override;
   void getCursorPos(int32_t &x, int32_t &y) const override;
 
@@ -88,14 +93,25 @@ public:
   bool canLeave() override;
   //! Park the cursor and focus the capture window under watchdog protection.
   void leave() override;
-  bool setClipboard(ClipboardID, const IClipboard *) override;
+  //! Invalidate pending reads before publishing a remote copy.
+  //! @param[in] id Selection to own.
+  //! @param[in] clipboard Data, or null to request ownership without data.
+  //! @return True on success, including a preserved delayed file offer.
+  bool setClipboard(ClipboardID id, const IClipboard *clipboard) override;
   void prepareDelayedFilePaste(deskflow::PastePull pullFiles,
       std::function<std::vector<deskflow::FileOffer>()> listFiles) override;
   void clearDelayedFilePaste() override;
   void checkClipboards() override;
-  void pollExternalClipboard(bool forceFileCopy = false);
+  //! Schedule an external read without delaying input dispatch.
+  void pollExternalClipboard();
+  //! Deliver completed snapshots and advance pending reads on the event thread.
+  void serviceClipboardReads();
+  //! Start the selection monitor and the nonblocking completion timer.
   void startClipboardMonitor();
+  //! Stop timers and join any outstanding selection reads.
   void stopClipboardMonitor();
+  //! Invalidate old snapshots on a new ownership event.
+  //! @param[in] id Changed selection.
   void onClipboardOwnershipChanged(ClipboardID id);
   void openScreensaver(bool notify) override;
   void closeScreensaver() override;
@@ -302,7 +318,8 @@ private:
   // (SelectionClear alone is insufficient under clipboard managers).
   EventQueueTimer *m_clipboardPollTimer = nullptr;
   std::string m_lastClipboardMarshall[kClipboardEnd];
-  bool m_clipboardPollBusy = false;
+  std::unique_ptr<XClipboardReader> m_readers[kClipboardEnd];
+  EventQueueTimer *m_clipboardServiceTimer = nullptr;
   QElapsedTimer m_clipboardDiagnosticTimer;
 
   IEventQueue *m_events = nullptr;

@@ -2608,4 +2608,35 @@ You may need to restart the connection if it was blocked before.</source>
         <translation>一台同名的计算机已经存在</translation>
     </message>
 </context>
+<context>
+    <name>ClipboardProgressPopup</name>
+    <message>
+        <source>Sending clipboard</source>
+        <translation>正在发送剪贴板内容</translation>
+    </message>
+    <message>
+        <source>Receiving clipboard</source>
+        <translation>正在接收剪贴板内容</translation>
+    </message>
+    <message>
+        <source>Clipboard sent</source>
+        <translation>剪贴板内容已发送</translation>
+    </message>
+    <message>
+        <source>Clipboard received</source>
+        <translation>剪贴板内容已接收</translation>
+    </message>
+    <message>
+        <source>Clipboard transfer interrupted</source>
+        <translation>剪贴板传输中断</translation>
+    </message>
+    <message>
+        <source>Copy again to retry</source>
+        <translation>请重新复制后再试</translation>
+    </message>
+    <message>
+        <source>If needed, paste again</source>
+        <translation>若尚未粘贴，请再按一次 Ctrl+V</translation>
+    </message>
+</context>
 </TS>

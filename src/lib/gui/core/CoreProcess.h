@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "common/ClipboardProgress.h"
 #include "common/Enums.h"
 #include "common/InputLatency.h"
 #include "common/Settings.h"
@@ -101,6 +102,7 @@ Q_SIGNALS:
   void secureSocket(bool enabled);
   void daemonIpcClientConnectionFailed();
   void peerBind(const QString &address);
+  void clipboardProgress(const deskflow::ClipboardProgress &sample);
   void inputLatencyChanged(const deskflow::InputLatency &sample);
   void screenOffer(const QByteArray &offer);
   void screenRoutes(const QByteArray &routes);

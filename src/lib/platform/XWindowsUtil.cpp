@@ -11,6 +11,7 @@
 #include "platform/XWindowsUtil.h"
 
 #include <X11/Xatom.h>
+#include <mutex>
 
 //
 // XWindowsUtil
@@ -62,7 +63,9 @@ bool XWindowsUtil::getWindowProperty(
       break;
 
     case 32:
-      numBytes = 4 * numItems;
+      // Xlib expands format-32 properties to native longs. Truncating this
+      // buffer loses half the TARGETS list and the TIMESTAMP on LP64 hosts.
+      numBytes = sizeof(long) * numItems;
       offset += numItems;
       break;
     }
@@ -266,7 +269,12 @@ Bool XWindowsUtil::propertyNotifyPredicate(Display *, XEvent *xevent, XPointer a
 // XWindowsUtil::ErrorLock
 //
 
-XWindowsUtil::ErrorLock *XWindowsUtil::ErrorLock::s_top = nullptr;
+namespace {
+std::mutex errorHandlerMutex;
+}
+thread_local XWindowsUtil::ErrorLock *XWindowsUtil::ErrorLock::s_top = nullptr;
+XWindowsUtil::ErrorLock::XErrorHandler XWindowsUtil::ErrorLock::s_previous = nullptr;
+unsigned XWindowsUtil::ErrorLock::s_active = 0;
 
 XWindowsUtil::ErrorLock::ErrorLock(Display *display) : m_display(display)
 {
@@ -291,8 +299,10 @@ XWindowsUtil::ErrorLock::~ErrorLock()
   }
 
   // restore old handler
-  XSetErrorHandler(m_oldXHandler);
   s_top = m_next;
+  std::lock_guard lock(errorHandlerMutex);
+  if (--s_active == 0)
+    XSetErrorHandler(s_previous);
 }
 
 void XWindowsUtil::ErrorLock::install(ErrorHandler handler, void *data)
@@ -305,7 +315,9 @@ void XWindowsUtil::ErrorLock::install(ErrorHandler handler, void *data)
   // install handler
   m_handler = handler;
   m_userData = data;
-  m_oldXHandler = XSetErrorHandler(&XWindowsUtil::ErrorLock::internalHandler);
+  std::lock_guard lock(errorHandlerMutex);
+  if (s_active++ == 0)
+    s_previous = XSetErrorHandler(&XWindowsUtil::ErrorLock::internalHandler);
   m_next = s_top;
   s_top = this;
 }

@@ -119,9 +119,13 @@ public:
     */
     ErrorLock(Display *, ErrorHandler handler, void *userData);
 
+    //! Flush pending errors and restore the previous handler after the last scope.
     ~ErrorLock();
 
   private:
+    //! Share one process-wide X error handler with per-thread error scopes.
+    //! @param[in] handler Error callback for this thread.
+    //! @param[in] data Callback context valid for this scope.
     void install(ErrorHandler, void *);
     static int internalHandler(Display *, XErrorEvent *);
     static void ignoreHandler(Display *, XErrorEvent *, void *);
@@ -133,9 +137,10 @@ public:
     Display *m_display;
     ErrorHandler m_handler;
     void *m_userData;
-    XErrorHandler m_oldXHandler;
+    static XErrorHandler s_previous;
+    static unsigned s_active;
     ErrorLock *m_next;
-    static ErrorLock *s_top;
+    static thread_local ErrorLock *s_top;
   };
 
 private:

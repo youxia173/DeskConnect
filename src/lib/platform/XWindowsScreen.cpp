@@ -8,6 +8,7 @@
 
 #include "common/Settings.h" // must include first
 
+#include "platform/XClipboardReader.h"
 #include "platform/XInputWatchdog.h"
 #include "platform/XWindowsScreen.h"
 
@@ -440,6 +441,7 @@ bool XWindowsScreen::setClipboard(ClipboardID id, const IClipboard *clipboard)
     clearDelayedFilePaste();
   }
 
+  m_readers[id]->request(None, true);
   // get the actual time.  ICCCM does not allow CurrentTime.
   Time timestamp = XWindowsUtil::getCurrentTime(m_display, m_clipboard[id]->getWindow());
 
@@ -533,10 +535,12 @@ void XWindowsScreen::startClipboardMonitor()
 #endif
 
   if (m_clipboardPollTimer == nullptr) {
-    // Clipboard managers often keep CLIPBOARD ownership, so SelectionClear
-    // never reaches us; poll content as a fallback. A poll is a full ICCCM
-    // read (~100ms of blocking X round trips), so keep it rare when XFixes
-    // already reports every ownership change.
+    for (ClipboardID id = 0; id < kClipboardEnd; ++id)
+      m_readers[id] = std::make_unique<XClipboardReader>(DisplayString(m_display), id);
+    constexpr double serviceIntervalSeconds = 0.025;
+    m_clipboardServiceTimer = m_events->newTimer(serviceIntervalSeconds, nullptr);
+    m_events->addHandler(EventTypes::Timer, m_clipboardServiceTimer, [this](const auto &) { serviceClipboardReads(); });
+    // Keep timestamp polling as a fallback for managers retaining ownership.
     double pollInterval = 0.4;
 #if HAVE_XFIXES
     if (m_xfixes) {
@@ -555,32 +559,30 @@ void XWindowsScreen::stopClipboardMonitor()
     m_events->deleteTimer(m_clipboardPollTimer);
   }
   m_clipboardPollTimer = nullptr;
+  if (m_clipboardServiceTimer) {
+    m_events->removeHandler(EventTypes::Timer, m_clipboardServiceTimer);
+    m_events->deleteTimer(m_clipboardServiceTimer);
+    m_clipboardServiceTimer = nullptr;
+  }
+  for (auto &reader : m_readers)
+    reader.reset();
 }
 
 void XWindowsScreen::onClipboardOwnershipChanged(ClipboardID id)
 {
-  if ((m_isPrimary && !m_isOnScreen) || id >= kClipboardEnd || m_clipboard[id] == nullptr) {
+  if (id >= kClipboardEnd || !m_readers[id])
     return;
-  }
   const Window owner = XGetSelectionOwner(m_display, m_clipboard[id]->getSelection());
-  if (owner == m_window) {
-    return;
-  }
-  LOG_DEBUG("clipboard %u ownership changed (owner=0x%08lx)", static_cast<unsigned>(id), static_cast<unsigned long>(owner));
-  // Ownership changes are not necessarily content changes. Clipboard managers
-  // also take ownership of data we just received from a peer. Use the same
-  // fingerprint check as the fallback poll before announcing a local copy.
-  if (id == kClipboardClipboard)
-    pollExternalClipboard(true);
-  else
-    sendClipboardEvent(EventTypes::ClipboardGrabbed, id);
+  m_readers[id]->request(owner == m_window ? None : owner, true);
+  if (id == kClipboardClipboard && owner == None && m_hasDelayedFilePaste)
+    clearDelayedFilePaste();
 }
 
-void XWindowsScreen::pollExternalClipboard(bool forceFileCopy)
+void XWindowsScreen::pollExternalClipboard()
 {
   if (!m_clipboardDiagnosticTimer.isValid() || m_clipboardDiagnosticTimer.elapsed() >= 30000) {
     LOG_INFO("X11 clipboard monitor: onScreen=%d grabbed=%d busy=%d fileOffer=%d cachedBytes=%zu",
-             m_isOnScreen, m_inputGrabbed, m_clipboardPollBusy, m_hasDelayedFilePaste,
+             m_isOnScreen, m_inputGrabbed, m_readers[kClipboardClipboard]->busy(), m_hasDelayedFilePaste,
              m_lastClipboardMarshall[kClipboardClipboard].size());
     m_clipboardDiagnosticTimer.restart();
   }
@@ -592,74 +594,40 @@ void XWindowsScreen::pollExternalClipboard(bool forceFileCopy)
     m_captureKeyCount = 0;
     m_captureLogTimer.restart();
   }
-  if ((m_isPrimary && !m_isOnScreen) || m_clipboardPollBusy) {
+  if (m_isPrimary && !m_isOnScreen)
     return;
-  }
-  m_clipboardPollBusy = true;
+  const auto id = kClipboardClipboard;
+  const auto owner = XGetSelectionOwner(m_display, m_clipboard[id]->getSelection());
+  if (owner == None && m_hasDelayedFilePaste)
+    clearDelayedFilePaste();
+  m_readers[id]->request(owner == m_window ? None : owner, false);
+}
 
-  // Android companion only consumes CLIPBOARD (id 0), not PRIMARY.
-  const ClipboardID id = kClipboardClipboard;
-  if (m_clipboard[id] == nullptr) {
-    m_clipboardPollBusy = false;
-    return;
-  }
-
-  const Window owner = XGetSelectionOwner(m_display, m_clipboard[id]->getSelection());
-  if (owner == None && m_hasDelayedFilePaste) clearDelayedFilePaste();
-  if (owner == m_window) {
-    // We own CLIPBOARD (e.g. right after a phone→PC sync): the content is
-    // whatever we published, so there is nothing external to detect and the
-    // fingerprint is already up to date from setClipboard().
-    m_clipboardPollBusy = false;
-    return;
-  }
-
-  Clipboard probe;
-  if (!getClipboard(id, &probe)) {
-    m_clipboardPollBusy = false;
-    return;
-  }
-
-  bool hasContent = false;
-  std::string filesData;
-  if (probe.open(0)) {
-    if (probe.has(IClipboard::Format::Files)) {
-      filesData = probe.get(IClipboard::Format::Files);
+void XWindowsScreen::serviceClipboardReads()
+{
+  for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
+    auto &reader = *m_readers[id];
+    if (!reader.busy() || !reader.advance(m_display, m_clipboard[id]->getSelection()))
+      continue;
+    const auto &data = reader.wire();
+    const auto &files = reader.files();
+    if (id == kClipboardClipboard) {
+      // Never echo a remote FUSE mount to its origin.
+      if (m_hasDelayedFilePaste && !files.empty() && files == m_receivedFileClipboardFiles)
+        continue;
+      if (m_hasDelayedFilePaste)
+        clearDelayedFilePaste();
+      const bool fileCopy = reader.freshCopy() && !files.empty();
+      if (!fileCopy && data == m_lastClipboardMarshall[id] && files == m_lastClipboardFiles)
+        continue;
+      m_lastClipboardFiles = files;
+    } else if (data == m_lastClipboardMarshall[id]) {
+      continue;
     }
-    hasContent = (probe.has(IClipboard::Format::Text) && !probe.get(IClipboard::Format::Text).empty()) ||
-                 (probe.has(IClipboard::Format::Bitmap) && !probe.get(IClipboard::Format::Bitmap).empty()) ||
-                 !filesData.empty();
-    probe.close();
+    m_lastClipboardMarshall[id] = data;
+    LOG_INFO("X11 clipboard %u ready asynchronously (%zu bytes)", static_cast<unsigned>(id), data.size());
+    sendClipboardEvent(EventTypes::ClipboardGrabbed, id);
   }
-  if (!hasContent) {
-    if (forceFileCopy) {
-      LOG_WARN("X11 clipboard owner changed but no supported content was read (owner=0x%lx); polling will retry",
-               static_cast<unsigned long>(owner));
-    }
-    m_clipboardPollBusy = false;
-    return;
-  }
-
-  // Clipboard managers may take ownership of our virtual URI list. Keep the
-  // mount alive and do not advertise its paths back to the source machine.
-  if (m_hasDelayedFilePaste && !filesData.empty() && filesData == m_receivedFileClipboardFiles) {
-    m_clipboardPollBusy = false;
-    return;
-  }
-  if (m_hasDelayedFilePaste) clearDelayedFilePaste();
-
-  const std::string data = probe.marshall();
-  const bool freshFileCopy = forceFileCopy && !filesData.empty() && filesData != m_receivedFileClipboardFiles;
-  if (!freshFileCopy && data == m_lastClipboardMarshall[id] && filesData == m_lastClipboardFiles) {
-    m_clipboardPollBusy = false;
-    return;
-  }
-
-  m_lastClipboardMarshall[id] = data;
-  m_lastClipboardFiles = filesData;
-  LOG_INFO("detected external CLIPBOARD change (%zu bytes); notifying server", data.size());
-  sendClipboardEvent(EventTypes::ClipboardGrabbed, id);
-  m_clipboardPollBusy = false;
 }
 
 void XWindowsScreen::openScreensaver(bool notify)
@@ -733,14 +701,18 @@ void *XWindowsScreen::getEventTarget() const
 bool XWindowsScreen::getClipboard(ClipboardID id, IClipboard *clipboard) const
 {
   assert(clipboard != nullptr);
-  // Do not turn a remote virtual file offer back into a local file copy.
-  if (id == kClipboardClipboard && m_hasDelayedFilePaste && m_clipboard[id] &&
-      XGetSelectionOwner(m_display, m_clipboard[id]->getSelection()) == m_window) return false;
-
-  // fail if we don't have the requested clipboard
-  if (m_clipboard[id] == nullptr) {
+  if (id >= kClipboardEnd || !m_clipboard[id] || !m_readers[id])
+    return false;
+  const auto owner = XGetSelectionOwner(m_display, m_clipboard[id]->getSelection());
+  if (owner != m_window) {
+    auto &reader = *m_readers[id];
+    if (reader.copy(owner, clipboard))
+      return true;
+    reader.request(owner, false);
     return false;
   }
+  if (id == kClipboardClipboard && m_hasDelayedFilePaste)
+    return false;
 
   // get the actual time.  ICCCM does not allow CurrentTime.
   Time timestamp = XWindowsUtil::getCurrentTime(m_display, m_clipboard[id]->getWindow());

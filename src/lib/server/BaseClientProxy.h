@@ -8,6 +8,8 @@
 #pragma once
 
 #include "deskflow/IClient.h"
+#include <functional>
+#include <utility>
 
 namespace deskflow {
 class IStream;
@@ -32,6 +34,13 @@ public:
   */
   void setJumpCursorPos(int32_t x, int32_t y);
   virtual void cancelClipboardTransfer() {}
+
+  //! Install a synchronous input-release callback before transport cleanup.
+  //! @param[in] release Event-thread callback. It must not delete this client.
+  void setInputRelease(std::function<void()> release) { m_releaseInput = std::move(release); }
+
+  //! @return True once this peer can no longer accept input.
+  bool disconnecting() const { return m_disconnecting; }
 
   //@}
   //! @name accessors
@@ -84,7 +93,20 @@ public:
   std::string getName() const override;
   virtual deskflow::IStream *getStream() const = 0;
 
+protected:
+  //! Prevent re-entry and release the active grab before socket shutdown.
+  void beginDisconnect()
+  {
+    if (m_disconnecting)
+      return;
+    m_disconnecting = true;
+    if (m_releaseInput)
+      m_releaseInput();
+  }
+
 private:
+  bool m_disconnecting = false;
+  std::function<void()> m_releaseInput;
   std::string m_name;
   int32_t m_x = 0;
   int32_t m_y = 0;

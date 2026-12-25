@@ -165,6 +165,8 @@ add_library(${target} STATIC
   validators/IpAddressValidator.h
   widgets/FingerprintPreview.cpp
   widgets/FingerprintPreview.h
+  widgets/ClipboardProgressPopup.cpp
+  widgets/ClipboardProgressPopup.h
   widgets/FileTransferProgressPanel.cpp
   widgets/FileTransferProgressPanel.h
   widgets/KeySequenceWidget.cpp

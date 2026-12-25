@@ -126,6 +126,8 @@ TransferState ClipboardChunk::assemble(
       return Error;
     }
 
+    state.progress.reset();
+    state.progress = deskflow::ClipboardProgressTracker::start(id, false, state.expectedSize);
     LOG_DEBUG("start receiving clipboard data, expected size=%zu", state.expectedSize);
     return Started;
   } else if (mark == ChunkType::DataChunk) {
@@ -145,6 +147,8 @@ TransferState ClipboardChunk::assemble(
     }
 
     dataCached.append(data);
+    if (state.progress)
+      state.progress->advance(dataCached.size());
     return TransferState::InProgress;
   } else if (mark == ChunkType::DataEnd) {
     if (!state.active) {
@@ -159,6 +163,10 @@ TransferState ClipboardChunk::assemble(
       LOG_ERR("corrupted clipboard data, expected size=%zu actual size=%zu", state.expectedSize, dataCached.size());
       reset();
       return Error;
+    }
+    if (state.progress) {
+      state.progress->finish();
+      state.progress.reset();
     }
     return Finished;
   }

@@ -8,6 +8,7 @@
 
 #include "server/Server.h"
 #include "common/GameMouseKey.h"
+#include "common/PlatformInfo.h"
 #include "net/SecureSocket.h"
 #include <QUuid>
 
@@ -263,6 +264,15 @@ bool Server::setConfig(const ServerConfig &config)
 void Server::adoptClient(BaseClientProxy *client)
 {
   assert(client != nullptr);
+
+  // A queued disconnect may sit behind a TLS close or pending input for
+  // seconds. Restore the primary synchronously, keeping deletion deferred.
+  client->setInputRelease([this, client] {
+    if (m_switchScreen == client)
+      stopSwitch();
+    if (m_active == client || m_activeSaver == client)
+      forceLeaveClient(client);
+  });
 
   // watch for client disconnection
   m_events->addHandler(EventTypes::ClientProxyDisconnected, client, [this, client](const auto &) {
@@ -528,6 +538,10 @@ int32_t Server::getJumpZoneSize(const BaseClientProxy *client) const
 void Server::switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forScreensaver)
 {
   assert(dst != nullptr);
+  if (dst->disconnecting()) {
+    stopSwitch();
+    return;
+  }
 
   int32_t dx;
   int32_t dy;
@@ -595,6 +609,12 @@ void Server::switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forSc
     if (m_active == m_primaryClient && m_enableClipboard) {
       for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
         ClipboardInfo &clipboard = m_clipboards[id];
+#if WINAPI_XWINDOWS
+        // The X11 monitor publishes complete snapshots, including copies
+        // finishing after the switch. Do not re-marshal a large image here.
+        if (id == kClipboardClipboard && !deskflow::platform::isWayland())
+          continue;
+#endif
         if (id == kClipboardClipboard && m_fileClipboardActive) {
           continue;
         }
@@ -1411,6 +1431,12 @@ void Server::handleClipboardGrabbed(const Event &event, BaseClientProxy *grabber
       m_forceLocalFileOffer = true;
     }
     onClipboardChanged(m_primaryClient, info->m_id, clipboard.m_clipboardSeqNum);
+#if WINAPI_XWINDOWS
+    // The private reader already handles retries. A successful bitmap
+    // should not be copied and serialized three more times on the input loop.
+    if (!deskflow::platform::isWayland())
+      return;
+#endif
     schedulePrimaryClipboardRetry(info->m_id, clipboard.m_clipboardSeqNum);
     return;
   }
@@ -1446,7 +1472,7 @@ void Server::clearPrimaryClipboardRetryTimer()
 void Server::schedulePrimaryClipboardRetry(ClipboardID id, uint32_t seqNum)
 {
   clearPrimaryClipboardRetryTimer();
-  // Linux ConvertSelection often needs >50ms; try a few spaced retries.
+  // Some clipboard providers announce ownership before rendering the data.
   static const double kDelaysSec[] = {0.1, 0.25, 0.5};
   schedulePrimaryClipboardRetryAt(id, seqNum, 0, kDelaysSec, 3);
 }

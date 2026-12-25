@@ -7,6 +7,7 @@
 #include "IpcServer.h"
 
 #include "base/Log.h"
+#include "common/ClipboardProgress.h"
 #include "common/VersionInfo.h"
 
 #include <QLocalServer>
@@ -165,7 +166,7 @@ void IpcServer::broadcastCommand(const QString &command, const QString &args)
 
   if (m_clients.isEmpty()) {
     // Live samples go stale immediately and must not queue while the GUI is closed.
-    if (command == "inputLatency")
+    if (command == "inputLatency" || command == QLatin1String(ClipboardProgress::command))
       return;
     LOG_VERBOSE(
         "%s ipc server has no clients, message queued: %s", m_typeName.constData(), message.toUtf8().constData()

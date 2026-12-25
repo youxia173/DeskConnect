@@ -7,6 +7,7 @@
 #pragma once
 
 #include "deskflow/Chunk.h"
+#include "deskflow/ClipboardProgressTracker.h"
 #include "deskflow/ClipboardTypes.h"
 #include "deskflow/ProtocolTypes.h"
 
@@ -25,6 +26,7 @@ struct ClipboardChunkAssemblyState
   bool active = false;
   ClipboardID id = 0;
   uint32_t sequence = 0;
+  std::unique_ptr<deskflow::ClipboardProgressTracker> progress;
 };
 
 class ClipboardChunk : public Chunk

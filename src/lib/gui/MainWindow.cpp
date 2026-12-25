@@ -23,6 +23,7 @@
 #include "dialogs/HelpDialog.h"
 #include "dialogs/ServerConfigDialog.h"
 #include "dialogs/SettingsDialog.h"
+#include "widgets/ClipboardProgressPopup.h"
 #include "widgets/FileTransferProgressPanel.h"
 
 #include "common/PlatformInfo.h"
@@ -323,6 +324,12 @@ void MainWindow::connectSlots()
       &m_coreProcess, &CoreProcess::daemonIpcClientConnectionFailed, this, &MainWindow::daemonIpcClientConnectionFailed
   );
   connect(&m_coreProcess, &CoreProcess::securityLevelChanged, m_statusBar, &StatusBar::setSecurityLevel);
+  auto *clipboardPopup = new ClipboardProgressPopup(this);
+  connect(&m_coreProcess, &CoreProcess::clipboardProgress, clipboardPopup, &ClipboardProgressPopup::updateProgress);
+  connect(&m_coreProcess, &CoreProcess::processStateChanged, clipboardPopup, [clipboardPopup](ProcessState state) {
+    if (state == ProcessState::Stopped)
+      clipboardPopup->reset();
+  });
   connect(&m_coreProcess, &CoreProcess::inputLatencyChanged, m_statusBar, &StatusBar::setInputLatency);
 
   connect(m_actionAbout, &QAction::triggered, this, &MainWindow::openAboutDialog);

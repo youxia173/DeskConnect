@@ -798,6 +798,9 @@ void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString
       return;
     }
     setConnectionState(state);
+  } else if (command == QLatin1String(deskflow::ClipboardProgress::command)) {
+    if (const auto sample = deskflow::ClipboardProgress::fromIpc(args))
+      Q_EMIT clipboardProgress(*sample);
   } else if (command == "inputLatency") {
     if (const auto sample = deskflow::InputLatency::fromIpc(args))
       Q_EMIT inputLatencyChanged(*sample);

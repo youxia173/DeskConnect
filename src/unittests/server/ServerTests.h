@@ -12,6 +12,7 @@ class ServerTests : public QObject
 private Q_SLOTS:
   void SwitchToScreenInfo_alloc_screen();
   void KeyboardBroadcastInfo_alloc_stateAndSceens();
+  //! Check nonblocking close and input release before heartbeat teardown.
   void clientCloseQueuesMessageWithoutWaitingForPeer();
   void immediateEdgeReturn();
   void gameShortcut();

@@ -115,6 +115,7 @@ void StreamChunker::pump()
       auto &pending = m_queue.front();
       if (!pending.started) {
         pending.started = true;
+        pending.progress = deskflow::ClipboardProgressTracker::start(pending.id, true, pending.data.size());
         writeChunk(
             m_stream, pending.id, pending.sequence, ChunkType::DataStart,
             QString::number(static_cast<qulonglong>(pending.data.size())).toStdString()
@@ -126,10 +127,14 @@ void StreamChunker::pump()
         const size_t n = std::min(chunkSize, pending.data.size() - pending.sent);
         writeChunk(m_stream, pending.id, pending.sequence, ChunkType::DataChunk, pending.data.substr(pending.sent, n));
         pending.sent += n;
+        if (pending.progress)
+          pending.progress->advance(pending.sent);
         continue;
       }
 
       writeChunk(m_stream, pending.id, pending.sequence, ChunkType::DataEnd, std::string());
+      if (pending.progress)
+        pending.progress->finish();
       LOG_DEBUG("sent clipboard %d size=%zu", pending.id, pending.sent);
       m_queue.pop_front();
     }

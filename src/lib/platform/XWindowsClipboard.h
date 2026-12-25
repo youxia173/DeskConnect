@@ -85,6 +85,9 @@ public:
   // IClipboard overrides
   bool empty() override;
   void add(Format, const std::string &data) override;
+  //! Start one selection read and reset its failure budget.
+  //! @param[in] time X server timestamp.
+  //! @return False if the clipboard is locked or already open.
   bool open(Time) const override;
   void close() const override;
   Time getTime() const override;
@@ -135,9 +138,13 @@ protected:
     CICCCMGetClipboard(Window requestor, Time time, Atom property);
     ~CICCCMGetClipboard() = default;
 
-    // convert the given selection to the given type.  returns
-    // true iff the conversion was successful or the conversion
-    // cannot be performed (in which case *actualTarget == None).
+    //! Wait for one conversion on the reader's X connection.
+    //! @param[in] display Connection serving the requestor window.
+    //! @param[in] selection CLIPBOARD or PRIMARY atom.
+    //! @param[in] target Requested format.
+    //! @param[out] actualTarget Supplied type, or None for a refusal.
+    //! @param[out] data Received bytes, cleared on timeout.
+    //! @return True for a response, false on timeout or protocol error.
     bool readClipboard(Display *display, Atom selection, Atom target, Atom *actualTarget, std::string *data);
 
   private:
@@ -265,7 +272,13 @@ protected:
   using ReplyEventMask = std::map<Window, long>;
 
   // ICCCM interoperability methods
+  //! Read advertised formats only and stop probing on an unresponsive owner.
   void icccmFillCache();
+  //! Request one selection format, ending this read on a timeout.
+  //! @param[in] target Requested atom.
+  //! @param[out] actualTarget Returned property type.
+  //! @param[out] data Converted X11 property bytes.
+  //! @return True if the owner supplied the requested data.
   bool icccmGetSelection(Atom target, Atom *actualTarget, std::string *data) const;
   Time icccmGetTime() const;
 
@@ -311,6 +324,7 @@ private:
 
   // the added/cached clipboard data
   mutable bool m_checkCache;
+  mutable bool m_readFailed = false;
   bool m_cached;
   Time m_cacheTime = 0;
   Window m_cacheOwner = None;

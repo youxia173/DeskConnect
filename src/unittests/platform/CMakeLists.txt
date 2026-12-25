@@ -44,6 +44,14 @@ elseif(UNIX)
 
   if (BUILD_X11_SUPPORT)
     create_test(
+      NAME XClipboardReaderTests
+      DEPENDS platform
+      LIBS base arch Qt6::Gui
+      SOURCE XClipboardReaderTests.cpp
+      WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+    )
+
+    create_test(
       NAME XInputWatchdogTests
       DEPENDS platform
       LIBS base arch

@@ -67,6 +67,7 @@ protected:
   virtual bool recvClipboard();
 
 private:
+  //! Release any active capture before waiting for transport shutdown.
   void disconnect();
   void removeHandlers();
 

@@ -14,6 +14,8 @@
 #include "common/Constants.h"
 #include "common/ExitCodes.h"
 #include "deskflow/ClientApp.h"
+#include "deskflow/ClipboardProgressTracker.h"
+#include "deskflow/ipc/CoreIpc.h"
 #include "deskflow/ServerApp.h"
 #include "deskflow/ipc/CoreIpcServer.h"
 
@@ -147,6 +149,9 @@ int main(int argc, char **argv)
       Qt::DirectConnection
   );
   ipcServer->listen();
+  deskflow::ClipboardProgressTracker::report = [](const deskflow::ClipboardProgress &sample) {
+    ipcSendToClient(QLatin1String(deskflow::ClipboardProgress::command), sample.toIpc());
+  };
 
   QThread coreThread;
   QObject::connect(&coreThread, &QThread::finished, &app, &QApplication::quit);

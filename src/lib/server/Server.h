@@ -166,7 +166,7 @@ public:
 
   //! Add a client
   /*!
-  Adds \p client to the server.  The client is adopted and will be
+  @param[in] client Peer whose input is released before socket cleanup. It is adopted and will be
   destroyed when the client disconnects or is disconnected.
   */
   void adoptClient(BaseClientProxy *client);
@@ -350,7 +350,9 @@ private:
   //! @param[in] grabber Screen announcing ownership.
   void handleClipboardGrabbed(const Event &event, BaseClientProxy *grabber);
   void handleClipboardChanged(const Event &event, BaseClientProxy *client);
-  //! Retry primary clipboard push after X11 selection owner is ready (for Android).
+  //! Retry a clipboard push on platforms that announce before rendering data.
+  //! @param[in] id Selection to retry.
+  //! @param[in] seqNum Entry sequence used to discard stale retries.
   void schedulePrimaryClipboardRetry(ClipboardID id, uint32_t seqNum);
   void schedulePrimaryClipboardRetryAt(ClipboardID id, uint32_t seqNum, int attempt, const double *delays, int delayCount);
   void clearPrimaryClipboardRetryTimer();

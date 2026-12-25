@@ -5,9 +5,15 @@
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
 
-#include "arch/Arch.h"
+#include <chrono>
+#include <thread>
 #include "base/Log.h"
 
+#include "filetransfer/FileTransfer.h"
+#include <QFile>
+#include <QFileInfo>
+#include <QImageReader>
+#include <QLibrary>
 #include "platform/XWindowsClipboard.h"
 
 #include "base/Stopwatch.h"
@@ -22,6 +28,9 @@
 #include "platform/XWindowsUtil.h"
 
 #include <X11/Xatom.h>
+#if defined(__linux__) && __has_include(<X11/extensions/XRes.h>)
+#include <X11/extensions/XRes.h>
+#endif
 #include <algorithm>
 #include <cstring>
 
@@ -30,6 +39,69 @@
 #endif
 
 #include <vector>
+
+namespace {
+//! Identify the local selection owner using the X server's PID, not window titles.
+//! @param[in] display X connection used by the selection reader.
+//! @param[in] owner Current CLIPBOARD owner window.
+//! @return True for a local WeChat process. Unknown owners keep file semantics.
+bool isWeChatOwner(Display *display, Window owner)
+{
+#if defined(__linux__) && __has_include(<X11/extensions/XRes.h>)
+  static QLibrary library("XRes", 1);
+  static const auto query = reinterpret_cast<decltype(&XResQueryClientIds)>(library.resolve("XResQueryClientIds"));
+  static const auto pidOf = reinterpret_cast<decltype(&XResGetClientPid)>(library.resolve("XResGetClientPid"));
+  static const auto release = reinterpret_cast<decltype(&XResClientIdsDestroy)>(library.resolve("XResClientIdsDestroy"));
+  if (!query || !pidOf || !release || owner == None)
+    return false;
+  XResClientIdSpec spec{owner, XRES_CLIENT_ID_PID_MASK};
+  XResClientIdValue *ids = nullptr;
+  long count = 0;
+  XWindowsUtil::ErrorLock guard(display);
+  query(display, 1, &spec, &count, &ids);
+  if (!ids)
+    return false;
+  const auto pid = count == 1 ? pidOf(ids) : -1;
+  release(count, ids);
+  if (pid > 0) {
+    const auto exe = QFileInfo(QStringLiteral("/proc/%1/exe").arg(pid)).symLinkTarget();
+    const auto name = QFileInfo(exe).fileName().toLower();
+    return name == "wechat" || name == "weixin";
+  }
+#endif
+  return false;
+}
+
+//! Decode a single WeChat image locally before requesting expensive X11 conversions.
+//! @param[in] files NUL-separated local paths from the current selection.
+//! @return DIB bytes, or empty for multi-file, invalid or oversized offers.
+std::string weChatImage(const std::string &files)
+{
+  constexpr qint64 maxFileBytes = 64LL * 1024 * 1024;
+  constexpr qint64 maxPixels = 32LL * 1024 * 1024;
+  const auto paths = deskflow::pathsFromClipboardData(files);
+  if (paths.size() != 1)
+    return {};
+  const QFileInfo info(QString::fromStdString(paths.front()));
+  if (!info.isAbsolute() || info.isSymLink() || !info.isFile() || info.size() <= 0 || info.size() > maxFileBytes)
+    return {};
+  QFile file(info.absoluteFilePath());
+  if (!file.open(QIODevice::ReadOnly))
+    return {};
+  QImageReader reader(&file);
+  reader.setDecideFormatFromContent(true);
+  const auto format = reader.format().toLower();
+  if (format != "jpeg" && format != "png" && format != "webp" && format != "bmp" && format != "gif")
+    return {};
+  const auto size = reader.size();
+  if (!size.isValid() || qint64(size.width()) * size.height() > maxPixels || !file.seek(0))
+    return {};
+  const auto bytes = file.read(maxFileBytes + 1);
+  if (bytes.size() > maxFileBytes)
+    return {};
+  return deskflow::ClipboardImage::pngToDib(bytes.toStdString());
+}
+} // namespace
 
 //
 // XWindowsClipboard
@@ -331,6 +403,7 @@ bool XWindowsClipboard::open(Time time) const
   // now open
   m_open = true;
   m_time = time;
+  m_readFailed = false;
 
   // be sure to flush the cache later if it's dirty
   m_checkCache = true;
@@ -500,6 +573,8 @@ void XWindowsClipboard::icccmFillCache()
 {
   LOG_DEBUG("icccm fill clipboard %d", m_id);
 
+  if (m_readFailed)
+    return;
   // see if we can get the list of available formats from the selection.
   // if not then use a default list of formats.  note that some clipboard
   // owners are broken and report TARGETS as the type of the TARGETS data
@@ -509,6 +584,8 @@ void XWindowsClipboard::icccmFillCache()
   std::string data;
   const bool haveTargets = icccmGetSelection(atomTargets, &target, &data) &&
                            (target == m_atomAtom || target == m_atomTargets);
+  if (m_readFailed)
+    return;
   if (!haveTargets) {
     LOG_VERBOSE("selection doesn't support TARGETS");
     data = "";
@@ -526,6 +603,10 @@ void XWindowsClipboard::icccmFillCache()
     const IXWindowsClipboardConverter *converter = *index;
     const auto formatID = static_cast<int>(converter->getFormat());
 
+    // A timeout is shared by the entire read. A rejected format (None)
+    // still allows another advertised target or the legacy STRING fallback.
+    if (m_readFailed)
+      break;
     // skip already handled targets
     if (m_added[formatID]) {
       continue;
@@ -536,7 +617,7 @@ void XWindowsClipboard::icccmFillCache()
     // every image/file format can delay a plain text copy by seconds and leave
     // late replies that interfere with the next conversion.
     Atom target = converter->getAtom();
-    if (haveTargets && std::find(targets, targets + numTargets, target) == targets + numTargets) {
+    if (std::find(targets, targets + numTargets, target) == targets + numTargets) {
       continue;
     }
     if (target == None) {
@@ -560,8 +641,32 @@ void XWindowsClipboard::icccmFillCache()
       );
       continue;
     }
+    if (m_id == kClipboardClipboard && converter->getFormat() == Format::Files) {
+      if (deskflow::pathsFromClipboardData(converted).size() == 1 && isWeChatOwner(m_display, m_cacheOwner)) {
+        auto dib = weChatImage(converted);
+        if (!dib.empty()) {
+          const auto bitmap = static_cast<int>(Format::Bitmap);
+          m_data[bitmap] = std::move(dib);
+          m_added[bitmap] = true;
+          LOG_INFO("X11 clipboard: decoded one WeChat image locally (%zu DIB bytes)", m_data[bitmap].size());
+          return;
+        }
+      } else {
+        // A file manager copy, including a single photo, remains a file.
+        m_data[formatID] = std::move(converted);
+        m_added[formatID] = true;
+        return;
+      }
+    }
     m_data[formatID] = std::move(converted);
     m_added[formatID] = true;
+    if (converter->getFormat() == Format::Bitmap && m_added[static_cast<int>(Format::Files)] &&
+        deskflow::pathsFromClipboardData(m_data[static_cast<int>(Format::Files)]).size() == 1) {
+      // Native image conversion succeeded after the local file was unavailable.
+      m_added[static_cast<int>(Format::Files)] = false;
+      m_data[static_cast<int>(Format::Files)].clear();
+      return;
+    }
     LOG(
         (CLOG_DEBUG "added format %d for target %s (%u %s)", formatID,
          XWindowsUtil::atomToString(m_display, target).c_str(), targetData.size(),
@@ -591,6 +696,7 @@ bool XWindowsClipboard::icccmGetSelection(Atom target, Atom *actualTarget, std::
   // request data conversion
   if (CICCCMGetClipboard getter(m_window, m_time, m_atomData);
       !getter.readClipboard(m_display, m_selection, target, actualTarget, data)) {
+    m_readFailed = true;
     LOG_VERBOSE("can't get data for selection target %s", XWindowsUtil::atomToString(m_display, target).c_str());
     LOGC(getter.error(), (CLOG_WARN "icccm violation by clipboard owner"));
     return false;
@@ -1339,7 +1445,9 @@ bool XWindowsClipboard::CICCCMGetClipboard::readClipboard(
         }
       }
     } else {
-      Arch::sleep(0.001);
+      // std::async workers do not have an Arch thread-cancellation record.
+      constexpr auto pollDelay = std::chrono::milliseconds(1);
+      std::this_thread::sleep_for(pollDelay);
     }
   }
 

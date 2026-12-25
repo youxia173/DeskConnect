@@ -162,6 +162,20 @@ void ServerTests::clientCloseQueuesMessageWithoutWaitingForPeer()
   QVERIFY(!stream->waitedForPeer);
   QVERIFY(!stream->closed);
   QCOMPARE(stream->output, QByteArray(kMsgCClose));
+
+  // Heartbeat expiry must release input synchronously. Stream shutdown
+  // and the queued disconnection event can both take seconds.
+  int releases = 0;
+  client.setInputRelease([&] {
+    QVERIFY(!stream->closed);
+    QVERIFY(client.disconnecting());
+    ++releases;
+  });
+  QVERIFY(events.dispatchEvent(Event(EventTypes::Timer, &client)));
+  QCOMPARE(releases, 1);
+  QVERIFY(stream->closed);
+  QVERIFY(!events.dispatchEvent(Event(EventTypes::Timer, &client)));
+  QCOMPARE(releases, 1);
 }
 
 void ServerTests::immediateEdgeReturn()

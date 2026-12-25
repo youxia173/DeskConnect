@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include "deskflow/ClipboardProgressTracker.h"
 #include "deskflow/ClipboardTypes.h"
 
 #include <cstdint>
@@ -50,6 +51,7 @@ private:
     ClipboardID id = 0;
     uint32_t sequence = 0;
     bool started = false;
+    std::unique_ptr<deskflow::ClipboardProgressTracker> progress;
   };
 
   void clearTimer();
