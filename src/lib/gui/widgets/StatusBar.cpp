@@ -9,8 +9,6 @@
 #include "common/Constants.h"
 #include "common/Settings.h"
 
-#include <algorithm>
-
 #include <QEvent>
 #include <QLabel>
 #include <QPushButton>
@@ -22,6 +20,8 @@ StatusBar::StatusBar(QWidget *parent)
       m_lblSecurityIcon{new QLabel(this)},
       m_lblStatus{new QLabel(this)},
       m_inputLatency{new QLabel(this)},
+      m_inputPeak{new QLabel(this)},
+      m_inputWait{new QLabel(this)},
       m_latencyExpiry{new QTimer(this)},
       m_btnUpdate{new QPushButton(this)},
       m_retryTimer{new QTimer(this)}
@@ -48,11 +48,14 @@ StatusBar::StatusBar(QWidget *parent)
   insertPermanentWidget(2, m_lblStatus, 1);
 
   m_inputLatency->setObjectName("inputLatency");
-  m_inputLatency->setTextFormat(Qt::PlainText);
-  m_inputLatency->setAlignment(Qt::AlignCenter);
-  m_inputLatency->setMinimumWidth(fontMetrics().horizontalAdvance(tr("键鼠延迟 999 ms")) + 22);
-  m_inputLatency->hide();
-  insertPermanentWidget(3, m_inputLatency);
+  m_inputPeak->setObjectName("inputPeak");
+  m_inputWait->setObjectName("inputWait");
+  for (auto *label : {m_inputLatency, m_inputPeak, m_inputWait}) {
+    label->setTextFormat(Qt::PlainText);
+    label->setAlignment(Qt::AlignCenter);
+    label->hide();
+    addPermanentWidget(label);
+  }
   m_latencyExpiry->setSingleShot(true);
   m_latencyExpiry->setInterval(2000);
   connect(m_latencyExpiry, &QTimer::timeout, this, [this] { setInputLatency({}); });
@@ -63,7 +66,7 @@ StatusBar::StatusBar(QWidget *parent)
   m_btnUpdate->setIcon(QIcon::fromTheme(QStringLiteral("software-updates-release")));
   m_btnUpdate->setFixedHeight(btnHeight);
   m_btnUpdate->setIconSize(iconSize);
-  insertPermanentWidget(4, m_btnUpdate);
+  addPermanentWidget(m_btnUpdate);
   connect(m_btnUpdate, &QPushButton::clicked, this, &StatusBar::requestUpdateVersion);
 
   m_retryTimer->setInterval(1000);
@@ -82,7 +85,9 @@ void StatusBar::setInputLatency(const deskflow::InputLatency &sample)
   if (!sample.current) {
     m_latencyExpiry->stop();
     setLatencyColor(m_inputLatency, -1);
-    m_inputLatency->setText(tr("键鼠往返 --"));
+    m_inputLatency->setText(tr("键鼠 P95 --"));
+    m_inputPeak->hide();
+    m_inputWait->hide();
     m_inputLatency->setToolTip(tr("等待键鼠连接采样"));
     return;
   }
@@ -94,26 +99,38 @@ void StatusBar::setInputLatency(const deskflow::InputLatency &sample)
   };
   const bool waiting = sample.source == Source::Waiting;
   const bool tcp = sample.source == Source::Tcp;
-  QString text = waiting ? tr("键鼠等待 ≥%1 ms").arg(sample.current / 1000)
-                         : (tcp ? tr("TCP 往返 %1") : tr("键鼠往返 %1")).arg(duration(sample.current));
-  if (sample.peak)
-    text += tr(" · 峰值 %1").arg(duration(sample.peak));
-  m_inputLatency->setText(text);
+  // Only completed samples enter the window. Keep an outstanding probe separate.
+  const bool snapshot = tcp && !sample.p95;
+  const qint64 primary = snapshot ? sample.current : sample.p95;
+  const QString caption = snapshot ? tr("TCP 往返 %1") : tcp ? tr("TCP P95 %1") : tr("键鼠 P95 %1");
+  m_inputLatency->setText(caption.arg(primary ? duration(primary) : QStringLiteral("--")));
+  setLatencyColor(m_inputLatency, primary ? ms(primary) : -1);
 
-  // Use the worst observed delay, not a sum of overlapping measurements.
-  const auto worst = (std::max)({sample.current, sample.peak, sample.dispatch, sample.timerLag});
-  const bool unstable = sample.jitter > 20000 || sample.dispatch > 20000;
-  setLatencyColor(m_inputLatency, ms(worst), unstable);
+  m_inputPeak->setVisible(sample.peak > 0);
+  if (sample.peak) {
+    m_inputPeak->setText(tr("峰值 %1").arg(duration(sample.peak)));
+    setLatencyColor(m_inputPeak, ms(sample.peak));
+  }
+  m_inputWait->setVisible(waiting);
+  if (waiting) {
+    m_inputWait->setText(tr("等待 ≥%1 ms").arg(sample.current / 1000));
+    setLatencyColor(m_inputWait, sample.current / 1000);
+  }
 
   QString details = tcp ? tr("TCP 往返估计值，未测量主机应用处理时间。")
                         : tr("键鼠通道应用层往返，每 150 ms 探测一次，不含显示器刷新。");
+  details += waiting ? tr("\n本次探测已等待 ≥%1 ms，尚未计入统计。").arg(sample.current / 1000)
+                     : tr("\n当前往返 %1").arg(duration(sample.current));
   if (sample.peak) {
-    details += tr("\n最近 5 秒  P95 %1 · 峰值 %2 · 抖动 %3")
-                   .arg(duration(sample.p95), duration(sample.peak), duration(sample.jitter));
+    details += tr("\n最近 5 秒  P95 %1 · 峰值 %2").arg(duration(sample.p95), duration(sample.peak));
+    if (sample.average)
+      details += tr("\n平均 %1").arg(duration(sample.average));
+    details += tr(" · 抖动 %1").arg(duration(sample.jitter));
   }
   details += tr("\n本机输入处理峰值 %1 · 定时器延后峰值 %2").arg(duration(sample.dispatch), duration(sample.timerLag));
-  details += tr("\n峰值超过 50 ms 变黄，超过 100 ms 变红。抖动或处理超过 20 ms 至少为黄色。");
-  m_inputLatency->setToolTip(details);
+  details += tr("\n各项独立变色，≤50 ms 绿色，51–100 ms 黄色，>100 ms 红色。");
+  for (auto *label : {m_inputLatency, m_inputPeak, m_inputWait})
+    label->setToolTip(details);
 }
 
 // clang-format off
@@ -128,6 +145,8 @@ void StatusBar::setStatus(ConnectionState connectionState, ProcessState processS
   } else if (!showLatency) {
     m_latencyExpiry->stop();
     m_inputLatency->hide();
+    m_inputPeak->hide();
+    m_inputWait->hide();
   }
   if (m_retryTimer->isActive())
     m_retryTimer->stop();

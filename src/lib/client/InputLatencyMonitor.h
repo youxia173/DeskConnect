@@ -82,11 +82,13 @@ private:
         continue;
       if (!samples.empty())
         result.jitter += std::abs(s.rtt - samples.back());
+      result.average += s.rtt;
       samples.push_back(s.rtt);
     }
     if (samples.size() > 1)
       result.jitter /= static_cast<qint64>(samples.size() - 1);
     if (!samples.empty()) {
+      result.average /= static_cast<qint64>(samples.size());
       std::sort(samples.begin(), samples.end());
       result.p95 = samples[(samples.size() * 95 - 1) / 100];
       result.peak = samples.back();

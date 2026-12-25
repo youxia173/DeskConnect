@@ -389,6 +389,7 @@ void ServerProxyTests::latencyWindow()
   QCOMPARE(sample.current, 12000);
   QCOMPARE(sample.peak, 154000);
   QCOMPARE(sample.p95, 12000);
+  QCOMPARE(sample.average, 19100);
   QCOMPARE(sample.jitter, 142000 / 19);
   QCOMPARE(sample.dispatch, 30000);
   QCOMPARE(sample.timerLag, 57000);
@@ -402,6 +403,7 @@ void ServerProxyTests::latencyWindow()
   const auto decoded = deskflow::InputLatency::fromIpc(sample.toIpc());
   QVERIFY(decoded.has_value());
   QCOMPARE(decoded->peak, 8000);
+  QCOMPARE(decoded->average, 8000);
   QVERIFY(!deskflow::InputLatency::fromIpc("1,-2,0,0,0,0,0"));
 }
 
@@ -426,6 +428,7 @@ void ServerProxyTests::delayedProbe()
   QCOMPARE(fast->current, 6000);
   QCOMPARE(fast->peak, 406000);
   QCOMPARE(fast->jitter, 400000);
+  QCOMPARE(fast->average, 206000);
 }
 
 QTEST_MAIN(ServerProxyTests)

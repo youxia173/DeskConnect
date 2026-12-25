@@ -48,6 +48,8 @@ private:
   QLabel *m_lblSecurityIcon = nullptr;
   QLabel *m_lblStatus = nullptr;
   QLabel *m_inputLatency = nullptr;
+  QLabel *m_inputPeak = nullptr;
+  QLabel *m_inputWait = nullptr;
   QTimer *m_latencyExpiry = nullptr;
   QPushButton *m_btnUpdate = nullptr;
   bool m_encrypted = false;
