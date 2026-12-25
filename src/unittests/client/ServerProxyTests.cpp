@@ -13,6 +13,8 @@
 #include "deskflow/AppUtil.h"
 #include "deskflow/ProtocolTypes.h"
 #include "io/IStream.h"
+#include "deskflow/ipc/CoreIpcServer.h"
+#include "server/ClientProxy1_5.h"
 
 #include <QTest>
 
@@ -343,6 +345,87 @@ void ServerProxyTests::announceScreen_requiresNegotiation()
   proxy.announceScreen(true);
   proxy.announceScreen(false);
   QCOMPARE(stream.written, std::string("DSOF\1DSOF\0", 10));
+}
+
+void ServerProxyTests::probeNegotiationAndEcho()
+{
+  new deskflow::core::ipc::CoreIpcServer(qApp); // No listening socket in tests.
+  RecordingEventQueue events;
+  FakeStream client;
+  ServerProxy proxy(undereferenceableClient(), &client, &events);
+  proxy.sampleLatency();
+  QVERIFY(client.written.empty()); // No QIRT on a legacy connection.
+  proxy.m_inputProbes = true;
+  proxy.sampleLatency();
+  QCOMPARE(client.written, std::string("QIRT\0\0\0\1", 8));
+  proxy.sampleLatency();
+  QCOMPARE(client.written.size(), size_t(8)); // Only one outstanding request.
+
+  auto *stream = new FakeStream;
+  ClientProxy1_5 host("test", stream, reinterpret_cast<Server *>(0x1), &events);
+  stream->written.clear();
+  stream->push(client.written.substr(4));
+  QVERIFY(host.parseMessage(reinterpret_cast<const uint8_t *>(client.written.data())));
+  QCOMPARE(stream->written, std::string("RIRT\0\0\0\1", 8));
+  client.push(stream->written.substr(4));
+  const auto *code = reinterpret_cast<const uint8_t *>(stream->written.data());
+  QVERIFY(proxy.parseMessage(code) == ServerProxy::ConnectionResult::Okay);
+  QVERIFY(!proxy.m_latency.pending());
+  QCOMPARE(client.written.size(), size_t(8)); // No extra CNOP.
+  stream->push("bad");
+  QVERIFY(!host.parseMessage(reinterpret_cast<const uint8_t *>(client.written.data())));
+}
+
+void ServerProxyTests::latencyWindow()
+{
+  deskflow::InputLatencyMonitor monitor;
+  monitor.tick(0);
+  monitor.tick(207000);
+  monitor.noteDispatch(30000);
+  monitor.noteDispatch(10);
+  auto sample = monitor.sample(154000, 207000);
+  for (int i = 1; i <= 19; ++i)
+    sample = monitor.sample(12000, 207000 + i * 150000);
+  QCOMPARE(sample.current, 12000);
+  QCOMPARE(sample.peak, 154000);
+  QCOMPARE(sample.p95, 12000);
+  QCOMPARE(sample.jitter, 142000 / 19);
+  QCOMPARE(sample.dispatch, 30000);
+  QCOMPARE(sample.timerLag, 57000);
+  sample = monitor.sample(10000, 5207000);
+  QCOMPARE(sample.peak, 12000);
+  QCOMPARE(sample.dispatch, 0);
+  QCOMPARE(sample.timerLag, 0);
+  sample = monitor.sample(8000, 10207000);
+  QCOMPARE(sample.peak, 8000);
+  QCOMPARE(sample.jitter, 0);
+  const auto decoded = deskflow::InputLatency::fromIpc(sample.toIpc());
+  QVERIFY(decoded.has_value());
+  QCOMPARE(decoded->peak, 8000);
+  QVERIFY(!deskflow::InputLatency::fromIpc("1,-2,0,0,0,0,0"));
+}
+
+void ServerProxyTests::delayedProbe()
+{
+  deskflow::InputLatencyMonitor monitor;
+  auto seq = monitor.start(1000);
+  QVERIFY(!monitor.reply(seq + 1, 3000));
+  QVERIFY(monitor.pending());
+  auto waiting = monitor.sample(0, 151000);
+  QVERIFY(waiting.source == deskflow::InputLatency::Source::Waiting);
+  QCOMPARE(waiting.current, 150000);
+  QCOMPARE(waiting.peak, 0);
+  const auto late = monitor.reply(seq, 407000);
+  QVERIFY(late.has_value());
+  QCOMPARE(late->current, 406000);
+  QCOMPARE(late->p95, 406000);
+  QVERIFY(!monitor.reply(seq, 500000));
+  seq = monitor.start(600000);
+  const auto fast = monitor.reply(seq, 606000);
+  QVERIFY(fast.has_value());
+  QCOMPARE(fast->current, 6000);
+  QCOMPARE(fast->peak, 406000);
+  QCOMPARE(fast->jitter, 400000);
 }
 
 QTEST_MAIN(ServerProxyTests)

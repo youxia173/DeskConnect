@@ -13,6 +13,7 @@ configure_file(VersionInfo.h.in VersionInfo.h @ONLY)
 add_library(common STATIC
   GameMousePolicy.cpp
   GameMousePolicy.h
+  InputLatency.h
   Action.cpp
   Action.h
   Coordinate.h

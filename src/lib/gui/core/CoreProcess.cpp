@@ -798,8 +798,14 @@ void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString
       return;
     }
     setConnectionState(state);
+  } else if (command == "inputLatency") {
+    if (const auto sample = deskflow::InputLatency::fromIpc(args))
+      Q_EMIT inputLatencyChanged(*sample);
+    else
+      qWarning("Invalid input latency sample");
   } else if (command == "inputRttUs") {
-    Q_EMIT inputRttChanged(args.toUInt());
+    // An older background service reports only a TCP snapshot.
+    Q_EMIT inputLatencyChanged({deskflow::InputLatency::Source::Tcp, args.toUInt()});
   } else if (command == "peerBind") {
     Q_EMIT peerBind(args);
   } else if (command == "screenOffer") {

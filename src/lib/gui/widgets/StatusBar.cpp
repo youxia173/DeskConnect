@@ -9,6 +9,8 @@
 #include "common/Constants.h"
 #include "common/Settings.h"
 
+#include <algorithm>
+
 #include <QEvent>
 #include <QLabel>
 #include <QPushButton>
@@ -52,8 +54,8 @@ StatusBar::StatusBar(QWidget *parent)
   m_inputLatency->hide();
   insertPermanentWidget(3, m_inputLatency);
   m_latencyExpiry->setSingleShot(true);
-  m_latencyExpiry->setInterval(4000);
-  connect(m_latencyExpiry, &QTimer::timeout, this, [this] { setInputRtt(0); });
+  m_latencyExpiry->setInterval(2000);
+  connect(m_latencyExpiry, &QTimer::timeout, this, [this] { setInputLatency({}); });
 
   m_btnUpdate->setVisible(false);
   m_btnUpdate->setFlat(true);
@@ -72,19 +74,46 @@ StatusBar::StatusBar(QWidget *parent)
   adjustSize();
 }
 
-void StatusBar::setInputRtt(quint32 microseconds)
+void StatusBar::setInputLatency(const deskflow::InputLatency &sample)
 {
+  using Source = deskflow::InputLatency::Source;
   if (m_inputLatency->isHidden())
     return;
-  const auto ms = microseconds ? (qint64(microseconds) + 999) / 1000 : -1;
-  setLatencyColor(m_inputLatency, ms);
-  if (microseconds) {
-    m_latencyExpiry->start();
-    m_inputLatency->setText(microseconds < 1000 ? tr("键鼠延迟 <1 ms") : tr("键鼠延迟 %1 ms").arg(ms));
-  } else {
+  if (!sample.current) {
     m_latencyExpiry->stop();
-    m_inputLatency->setText(tr("键鼠延迟 --"));
+    setLatencyColor(m_inputLatency, -1);
+    m_inputLatency->setText(tr("键鼠往返 --"));
+    m_inputLatency->setToolTip(tr("等待键鼠连接采样"));
+    return;
   }
+
+  m_latencyExpiry->start();
+  const auto ms = [](qint64 us) { return us / 1000 + (us % 1000 != 0); };
+  const auto duration = [&](qint64 us) {
+    return us > 0 && us < 1000 ? tr("<1 ms") : tr("%1 ms").arg(ms(us));
+  };
+  const bool waiting = sample.source == Source::Waiting;
+  const bool tcp = sample.source == Source::Tcp;
+  QString text = waiting ? tr("键鼠等待 ≥%1 ms").arg(sample.current / 1000)
+                         : (tcp ? tr("TCP 往返 %1") : tr("键鼠往返 %1")).arg(duration(sample.current));
+  if (sample.peak)
+    text += tr(" · 峰值 %1").arg(duration(sample.peak));
+  m_inputLatency->setText(text);
+
+  // Use the worst observed delay, not a sum of overlapping measurements.
+  const auto worst = (std::max)({sample.current, sample.peak, sample.dispatch, sample.timerLag});
+  const bool unstable = sample.jitter > 20000 || sample.dispatch > 20000;
+  setLatencyColor(m_inputLatency, ms(worst), unstable);
+
+  QString details = tcp ? tr("TCP 往返估计值，未测量主机应用处理时间。")
+                        : tr("键鼠通道应用层往返，每 150 ms 探测一次，不含显示器刷新。");
+  if (sample.peak) {
+    details += tr("\n最近 5 秒  P95 %1 · 峰值 %2 · 抖动 %3")
+                   .arg(duration(sample.p95), duration(sample.peak), duration(sample.jitter));
+  }
+  details += tr("\n本机输入处理峰值 %1 · 定时器延后峰值 %2").arg(duration(sample.dispatch), duration(sample.timerLag));
+  details += tr("\n峰值超过 50 ms 变黄，超过 100 ms 变红。抖动或处理超过 20 ms 至少为黄色。");
+  m_inputLatency->setToolTip(details);
 }
 
 // clang-format off
@@ -95,7 +124,7 @@ void StatusBar::setStatus(ConnectionState connectionState, ProcessState processS
                            !Settings::value(Settings::Bluetooth::Enabled).toBool();
   if (showLatency && m_inputLatency->isHidden()) {
     m_inputLatency->show();
-    setInputRtt(0);
+    setInputLatency({});
   } else if (!showLatency) {
     m_latencyExpiry->stop();
     m_inputLatency->hide();
@@ -219,7 +248,6 @@ void StatusBar::changeEvent(QEvent *e)
 
 void StatusBar::updateText()
 {
-  m_inputLatency->setToolTip(tr("键鼠连接的 TCP 往返延迟（RTT），每秒采样。绿色 ≤ 50 ms，黄色 51–100 ms，红色 > 100 ms。"));
   m_btnFingerprint->setToolTip(tr("View local fingerprint"));
   m_btnUpdate->setText(tr("Update available"));
   setSecurityLevel(m_securityLevel);

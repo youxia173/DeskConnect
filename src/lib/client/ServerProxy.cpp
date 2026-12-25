@@ -41,9 +41,8 @@
 #include <cstring>
 #include <algorithm>
 
-//
-// ServerProxy
-//
+using deskflow::InputLatency;
+using deskflow::InputLatencyMonitor;
 
 ServerProxy::ServerProxy(Client *client, deskflow::IStream *stream, IEventQueue *events)
     : m_client(client),
@@ -123,14 +122,16 @@ void ServerProxy::handleData()
       return;
     }
 
-    if (!memcmp(code, "DM", 2) || !memcmp(code, "DK", 2))
+    const bool input = !memcmp(code, "DM", 2) || !memcmp(code, "DK", 2);
+    if (input)
       m_stream->noteInteractiveInput();
     // Never defer motion past another command or a change of coordinate mode.
     if ((m_compressMouse && memcmp(code, kMsgDMouseMove, 4)) ||
         (m_compressMouseRelative && memcmp(code, kMsgDMouseRelMove, 4)))
       flushCompressedMouse();
 
-    // parse message
+    // Time actual input processing separately from the connection RTT.
+    const auto started = input ? InputLatencyMonitor::nowUs() : 0;
     LOG_VERBOSE("msg from server: %c%c%c%c", code[0], code[1], code[2], code[3]);
     try {
       switch ((this->*m_parser)(code)) {
@@ -155,6 +156,9 @@ void ServerProxy::handleData()
       requestDisconnect("invalid message from server");
       return;
     }
+
+    if (input)
+      m_latency.noteDispatch(InputLatencyMonitor::nowUs() - started);
 
     // next message
     n = m_stream->read(code, 4);
@@ -188,14 +192,8 @@ ServerProxy::ConnectionResult ServerProxy::parseHandshakeMessage(const uint8_t *
     }
 
     m_client->handshakeComplete();
-    // Sample independently of input and heartbeat processing. No wire protocol changes.
-    auto *filter = dynamic_cast<StreamFilter *>(m_stream);
-    if (auto *socket = filter ? dynamic_cast<TCPSocket *>(filter->getStream()) : nullptr) {
-      m_latencyTimer = m_events->newTimer(1.0, nullptr);
-      m_events->addHandler(EventTypes::Timer, m_latencyTimer, [socket](const auto &) {
-        ipcSendToClient("inputRttUs", QString::number(socket->roundTripUs()));
-      });
-    }
+    m_latencyTimer = m_events->newTimer(InputLatencyMonitor::intervalUs / 1.0e6, nullptr);
+    m_events->addHandler(EventTypes::Timer, m_latencyTimer, [this](const auto &) { sampleLatency(); });
   }
 
   else if (memcmp(code, kMsgCResetOptions, 4) == 0) {
@@ -261,6 +259,17 @@ ServerProxy::ConnectionResult ServerProxy::parseHandshakeMessage(const uint8_t *
 ServerProxy::ConnectionResult ServerProxy::parseMessage(const uint8_t *code)
 {
   using enum ConnectionResult;
+
+  if (memcmp(code, kMsgInputReply, 4) == 0) {
+    uint32_t sequence = 0;
+    if (!m_inputProbes || m_stream->getSize() != 4 || !ProtocolUtil::readf(m_stream, kMsgInputReply + 4, &sequence))
+      return Unknown;
+    if (const auto sample = m_latency.reply(sequence, InputLatencyMonitor::nowUs()))
+      reportLatency(*sample);
+    else
+      LOG_WARN("Ignoring unexpected input probe reply %u", sequence);
+    return Okay; // No extra CNOP, input event, or heartbeat reset.
+  }
 
   if (memcmp(code, kMsgDMouseMove, 4) == 0) {
     mouseMove();
@@ -428,6 +437,39 @@ ServerProxy::ConnectionResult ServerProxy::parseMessage(const uint8_t *code)
   return Okay;
 }
 
+void ServerProxy::sampleLatency()
+{
+  const auto now = InputLatencyMonitor::nowUs();
+  m_latency.tick(now);
+  if (m_inputProbes) {
+    if (!m_latency.pending())
+      ProtocolUtil::writef(m_stream, kMsgInputProbe, m_latency.start(now));
+    else
+      reportLatency(m_latency.sample(0, now));
+    return;
+  }
+
+  // Legacy hosts do not understand QIRT. Never send it without the option.
+  auto *filter = dynamic_cast<StreamFilter *>(m_stream);
+  if (auto *socket = filter ? dynamic_cast<TCPSocket *>(filter->getStream()) : nullptr)
+    reportLatency(m_latency.sample(socket->roundTripUs(), now));
+}
+
+void ServerProxy::reportLatency(const InputLatency &sample)
+{
+  ipcSendToClient("inputLatency", sample.toIpc());
+  const auto now = InputLatencyMonitor::nowUs();
+  if (now >= m_nextLatencyLog &&
+      (sample.current > 100000 || sample.dispatch > 20000 || sample.timerLag > 50000 || sample.jitter > 20000)) {
+    const char *mode = sample.source == InputLatency::Source::Tcp ? "tcp" :
+                       sample.source == InputLatency::Source::Waiting ? "waiting" : "probe";
+    LOG_INFO("InputLatency %s (ms) current=%.1f p95=%.1f peak=%.1f jitter=%.1f dispatchPeak=%.1f timerLagPeak=%.1f",
+             mode, sample.current / 1000.0, sample.p95 / 1000.0, sample.peak / 1000.0, sample.jitter / 1000.0,
+             sample.dispatch / 1000.0, sample.timerLag / 1000.0);
+    m_nextLatencyLog = now + InputLatencyMonitor::windowUs;
+  }
+}
+
 void ServerProxy::handleKeepAliveAlarm()
 {
   LOG_INFO("server is dead");
@@ -475,6 +517,9 @@ void ServerProxy::onClipboardChanged(ClipboardID id, std::string data)
 
 void ServerProxy::flushCompressedMouse()
 {
+  if (!m_compressMouse && !m_compressMouseRelative)
+    return;
+  const auto started = InputLatencyMonitor::nowUs();
   if (m_compressMouse) {
     m_compressMouse = false;
     m_client->mouseMove(m_xMouse, m_yMouse);
@@ -485,6 +530,7 @@ void ServerProxy::flushCompressedMouse()
     m_dxMouse = 0;
     m_dyMouse = 0;
   }
+  m_latency.noteDispatch(InputLatencyMonitor::nowUs() - started);
 }
 
 void ServerProxy::sendInfo(const ClientInfo &info)
@@ -967,6 +1013,9 @@ void ServerProxy::setOptions()
   m_screenOffers = false;
   m_gameReports = false;
   for (size_t i = 0; i + 1 < options.size(); i += 2) {
+    // This is a connection capability, unaffected by resetting input preferences.
+    if (options[i] == kOptionInputProbe && options[i + 1] == 1)
+      m_inputProbes = true;
     if (options[i] == kOptionScreenOffer && options[i + 1] == 1)
       m_screenOffers = !SecureSocket::peerRoute(m_stream, true).isEmpty();
     if (options[i] == kOptionGameCapture && options[i + 1] == 1)

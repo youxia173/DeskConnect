@@ -1266,6 +1266,8 @@ void Server::sendOptions(BaseClientProxy *client) const
       optionsList.push_back(kOptionScreenOffer);
       optionsList.push_back(1);
     }
+    optionsList.push_back(kOptionInputProbe);
+    optionsList.push_back(1);
     optionsList.push_back(kOptionGameCapture);
     optionsList.push_back(1);
   }

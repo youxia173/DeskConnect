@@ -8,6 +8,7 @@
 #pragma once
 
 #include "common/Enums.h"
+#include "common/InputLatency.h"
 #include "common/Settings.h"
 #include "gui/FileTail.h"
 #include "gui/bluetooth/BluetoothSession.h"
@@ -100,7 +101,7 @@ Q_SIGNALS:
   void secureSocket(bool enabled);
   void daemonIpcClientConnectionFailed();
   void peerBind(const QString &address);
-  void inputRttChanged(quint32 microseconds);
+  void inputLatencyChanged(const deskflow::InputLatency &sample);
   void screenOffer(const QByteArray &offer);
   void screenRoutes(const QByteArray &routes);
   void peerRoster(const QByteArray &roster);

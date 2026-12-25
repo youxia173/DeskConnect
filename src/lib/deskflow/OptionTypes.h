@@ -61,6 +61,7 @@ static const OptionID kOptionClipboardSharing = OPTION_CODE("CLPS");
 static const OptionID kOptionClipboardSharingSize = OPTION_CODE("CLSZ");
 static const OptionID kOptionClipboardFiles = OPTION_CODE("CLFL"); // versioned lazy file clipboard
 static const OptionID kOptionScreenOffer = OPTION_CODE("SOF1");
+static const OptionID kOptionInputProbe = OPTION_CODE("IRT1");
 static const OptionID kOptionGameCapture = OPTION_CODE("GMC1");
 static const OptionID kOptionPeerFiles = OPTION_CODE("PFT1");      // Explicit peer-file sending v1
 static const OptionID kOptionAndroidRecovery = OPTION_CODE("DCRV"); // opt-in Android recovery v1

@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "client/InputLatencyMonitor.h"
 #include "common/Enums.h"
 #include "common/GameMousePolicy.h"
 #include "deskflow/ClipboardChunk.h"
@@ -97,6 +98,8 @@ private:
   // event handlers
   void handleData();
   void handleKeepAliveAlarm();
+  void sampleLatency();
+  void reportLatency(const deskflow::InputLatency &sample);
   void requestDisconnect(const char *message);
   void requestRefuseConnection(deskflow::core::ConnectionRefusal reason, const char *message);
 
@@ -154,6 +157,9 @@ private:
   double m_keepAliveAlarm = 0.0;
   EventQueueTimer *m_keepAliveAlarmTimer = nullptr;
   EventQueueTimer *m_latencyTimer = nullptr;
+  deskflow::InputLatencyMonitor m_latency;
+  bool m_inputProbes = false;
+  qint64 m_nextLatencyLog = 0;
 
   MessageParser m_parser = &ServerProxy::parseHandshakeMessage;
   IEventQueue *m_events = nullptr;

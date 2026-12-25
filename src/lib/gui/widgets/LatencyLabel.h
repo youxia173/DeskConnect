@@ -4,9 +4,9 @@
 #include <QLabel>
 #include <QVariant>
 
-inline void setLatencyColor(QLabel *label, qint64 ms)
+inline void setLatencyColor(QLabel *label, qint64 ms, bool unstable = false)
 {
-  const QString color = ms < 0 ? "#c2c9d4" : ms <= 50 ? "#65e4a2" : ms <= 100 ? "#ffd36a" : "#ff8585";
+  const QString color = ms < 0 ? "#c2c9d4" : ms > 100 ? "#ff8585" : (unstable || ms > 50) ? "#ffd36a" : "#65e4a2";
   if (label->property("latencyColor").toString() == color)
     return;
   label->setProperty("latencyColor", color);

@@ -42,12 +42,12 @@ private Q_SLOTS:
     ServerConfig config;
     CoreProcess core(config);
     StatusBar bar;
-    connect(&core, &CoreProcess::inputRttChanged, &bar, &StatusBar::setInputRtt);
+    connect(&core, &CoreProcess::inputLatencyChanged, &bar, &StatusBar::setInputLatency);
     auto *label = bar.findChild<QLabel *>("inputLatency");
     QVERIFY(label && label->isHidden());
     auto sample = [&](const QString &us, const QString &value, const QString &color) {
       core.onCoreIpcMessageReceived("inputRttUs", us);
-      QCOMPARE(label->text(), QString("键鼠延迟 ") + value);
+      QCOMPARE(label->text(), value == "--" ? QString("键鼠往返 --") : QString("TCP 往返 ") + value);
       QCOMPARE(label->property("latencyColor").toString(), color);
     };
     bar.setStatus(ConnectionState::Connected, State::Started, false);
@@ -60,6 +60,21 @@ private Q_SLOTS:
     sample("100001", "101 ms", "#ff8585");
     sample("invalid", "--", "#c2c9d4");
     sample("6200", "7 ms", "#65e4a2");
+    core.onCoreIpcMessageReceived("inputLatency", "1,12000,104000,154000,28000,6400,3200");
+    QCOMPARE(label->text(), QString("键鼠往返 12 ms · 峰值 154 ms"));
+    QCOMPARE(label->property("latencyColor").toString(), "#ff8585");
+    QVERIFY(label->toolTip().contains("P95 104 ms"));
+    QVERIFY(label->toolTip().contains("抖动 28 ms"));
+    core.onCoreIpcMessageReceived("inputLatency", "2,150555,12000,12000,0,0,0");
+    QVERIFY(label->text().startsWith("键鼠等待 ≥150 ms"));
+    QCOMPARE(label->property("latencyColor").toString(), "#ff8585");
+    core.onCoreIpcMessageReceived("inputLatency", "0,6000,41000,44000,24000,0,0");
+    QCOMPARE(label->text(), QString("TCP 往返 6 ms · 峰值 44 ms"));
+    QCOMPARE(label->property("latencyColor").toString(), "#ffd36a");
+    core.onCoreIpcMessageReceived("inputLatency", "1,6000,8000,9000,1000,105000,0");
+    QCOMPARE(label->property("latencyColor").toString(), "#ff8585");
+    core.onCoreIpcMessageReceived("inputLatency", "1,6000,8000,9000,1000,0,0");
+    QCOMPARE(label->property("latencyColor").toString(), "#65e4a2");
     QTRY_VERIFY_WITH_TIMEOUT(label->text().endsWith("--"), 5000);
     sample("2000", "2 ms", "#65e4a2");
     bar.setStatus(ConnectionState::Disconnected, State::Started, false);

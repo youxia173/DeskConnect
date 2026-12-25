@@ -839,6 +839,10 @@ extern const char *const kMsgDMouseMove;
 extern const char *const kMsgDMouseRelMove;
 // Negotiated cursor capture state, scoped to a single screen entry.
 extern const char *const kMsgDGameCapture;
+// Client sends a sequence number only after the server advertises IRT1.
+// The server echoes it over the same ordered input stream.
+extern const char *const kMsgInputProbe;
+extern const char *const kMsgInputReply;
 // Client to server, only after SOF1. One byte indicates an open invitation.
 extern const char *const kMsgDScreenOffer;
 

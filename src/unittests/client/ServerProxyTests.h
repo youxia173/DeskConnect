@@ -17,6 +17,9 @@ class ServerProxyTests : public QObject
 private Q_SLOTS:
   void initTestCase();
   void announceScreen_requiresNegotiation();
+  void probeNegotiationAndEcho();
+  void latencyWindow();
+  void delayedProbe();
   void handleKeepAliveAlarm_timeout_queuesDisconnectRequest();
   void handleData_incompleteMessage_queuesDisconnectRequest();
   void parseHandshakeMessage_protocolError_queuesRefusalRequest();

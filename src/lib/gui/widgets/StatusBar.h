@@ -9,6 +9,7 @@
 #include <QStatusBar>
 
 #include "common/Enums.h"
+#include "common/InputLatency.h"
 
 class QPushButton;
 class QLabel;
@@ -23,7 +24,7 @@ public:
   explicit StatusBar(QWidget *parent = nullptr);
   void setStatus(ConnectionState connectionState, ProcessState processState, bool isServer);
   void setServerClients(const QStringList &clients);
-  void setInputRtt(quint32 microseconds);
+  void setInputLatency(const deskflow::InputLatency &sample);
   void setSecurityIconVisible(bool visible);
   void setConnectionInterval(int newInterval);
   bool securityIconVisible() const;
