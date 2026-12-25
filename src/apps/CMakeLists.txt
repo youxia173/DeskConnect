@@ -40,7 +40,11 @@ set(WIN32_POST_EXCLUDE_REGEXES ".*system32.*")
 
 set(WIN32_RUNTIME_DEPENDENCY_SET_ARGS)
 if(WIN32)
-# Runtime DLL fallback for layouts like vcpkg
+  # OpenSSL installers can also put these non-system DLLs in System32.
+  # Keep the DLLs actually imported by the executables despite the exclusion.
+  list(APPEND WIN32_RUNTIME_DEPENDENCY_SET_ARGS POST_INCLUDE_REGEXES "/lib(crypto|ssl)-[0-9]+-x64[.]dll$")
+
+  # Runtime DLL fallback for layouts like vcpkg
   if(DEFINED OPENSSL_EXE_DIR AND EXISTS "${OPENSSL_EXE_DIR}")
     list(APPEND WIN32_RUNTIME_DEPENDENCY_SET_ARGS DIRECTORIES "${OPENSSL_EXE_DIR}")
   elseif(DEFINED OPENSSL_ROOT_DIR AND EXISTS "${OPENSSL_ROOT_DIR}/bin")

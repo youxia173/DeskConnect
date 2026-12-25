@@ -3,9 +3,13 @@
 
 # Check the staging tree for each WiX, ZIP and 7Z package.
 if(NOT CPACK_BUILD_CONFIG STREQUAL "Debug")
-  foreach(required IN ITEMS qt.conf plugins/tls/qopensslbackend.dll libcrypto-3-x64.dll libssl-3-x64.dll)
+  set(required_files qt.conf plugins/tls/qopensslbackend.dll libcrypto-3-x64.dll libssl-3-x64.dll)
+  if("@DC_CORE_OPENSSL_MAJOR@" GREATER 3)
+    list(APPEND required_files libcrypto-@DC_CORE_OPENSSL_MAJOR@-x64.dll libssl-@DC_CORE_OPENSSL_MAJOR@-x64.dll)
+  endif()
+  foreach(required IN LISTS required_files)
     if(NOT EXISTS "${CPACK_TEMPORARY_INSTALL_DIRECTORY}/${required}")
-      message(FATAL_ERROR "Windows package missing ${required}. Qt TLS requires the OpenSSL plugin and OpenSSL 3 DLLs (DC_QT_OPENSSL_DIR).")
+      message(FATAL_ERROR "Windows package missing ${required}. Check the core OpenSSL runtime and Qt OpenSSL 3 runtime (DC_QT_OPENSSL_DIR).")
     endif()
   endforeach()
 endif()

@@ -9,6 +9,10 @@ set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
 set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${CMAKE_INSTALL_LIBDIR})
 include(InstallRequiredSystemLibraries)
 
+# The core can use a different OpenSSL ABI from Qt's runtime-loaded plugin.
+get_directory_property(DC_CORE_OPENSSL_VERSION DIRECTORY "${CMAKE_SOURCE_DIR}/src/lib/net" DEFINITION OPENSSL_VERSION)
+string(REGEX MATCH "^[0-9]+" DC_CORE_OPENSSL_MAJOR "${DC_CORE_OPENSSL_VERSION}")
+
 configure_file(${MY_DIR}/pre-cpack.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/pre-cpack.cmake @ONLY)
 set(CPACK_PRE_BUILD_SCRIPTS ${CMAKE_CURRENT_BINARY_DIR}/pre-cpack.cmake)
 
