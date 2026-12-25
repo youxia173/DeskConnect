@@ -18,6 +18,10 @@ private Q_SLOTS:
   void initTestCase();
   void announceScreen_requiresNegotiation();
   void probeNegotiationAndEcho();
+  void bitmapResume();
+#ifdef Q_OS_WIN
+  void largeBitmapResume();
+#endif
   void latencyWindow();
   void delayedProbe();
   void handleKeepAliveAlarm_timeout_queuesDisconnectRequest();

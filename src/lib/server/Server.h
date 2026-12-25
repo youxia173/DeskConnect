@@ -338,7 +338,7 @@ private:
   void stopRelativeMoves();
 
   // send screen options to \c client
-  void sendOptions(BaseClientProxy *client) const;
+  void sendOptions(BaseClientProxy *client, bool initial = false) const;
 
   // process options from configuration
   void processOptions();

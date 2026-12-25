@@ -14,7 +14,16 @@
 #include "deskflow/ProtocolTypes.h"
 #include "io/IStream.h"
 #include "deskflow/ipc/CoreIpcServer.h"
-#include "server/ClientProxy1_5.h"
+#include "server/ClientProxy1_6.h"
+#include "deskflow/ClipboardResume.h"
+#include "deskflow/ProtocolUtil.h"
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include "platform/MSWindowsClipboardBitmapConverter.h"
+#endif
 
 #include <QTest>
 
@@ -375,6 +384,104 @@ void ServerProxyTests::probeNegotiationAndEcho()
   stream->push("bad");
   QVERIFY(!host.parseMessage(reinterpret_cast<const uint8_t *>(client.written.data())));
 }
+
+void ServerProxyTests::bitmapResume()
+{
+  using namespace deskflow::clipboard;
+  RecordingEventQueue events;
+  auto *stream = new FakeStream;
+  ClientProxy1_6 peer("test", stream, reinterpret_cast<Server *>(0x1), &events);
+  Clipboard image;
+  image.open(0);
+  image.empty();
+  image.add(IClipboard::Format::Bitmap, std::string("ab\0cd", 5));
+  image.close();
+  const auto wire = image.marshall();
+  OptionsList options{kOptionClipboardSharing, 1};
+  QVERIFY(!hasBitmapOffer(options));
+  peer.offerBitmapResume(options, wire);
+  stream->written.clear();
+  peer.setOptions(options);
+  QVERIFY(stream->written.starts_with("DSOP"));
+  stream->push(stream->written.substr(4));
+  OptionsList decoded;
+  QVERIFY(ProtocolUtil::readf(stream, kMsgDSetOptions + 4, &decoded));
+  QVERIFY(hasBitmapOffer(decoded));
+  QVERIFY(matchesBitmapOffer(decoded, wire));
+  auto changed = wire;
+  changed.back() ^= 1;
+  QVERIFY(!matchesBitmapOffer(decoded, changed));
+  decoded.pop_back();
+  QVERIFY(!hasBitmapOffer(decoded));
+
+  FakeStream reply;
+  ProtocolUtil::writef(&reply, kMsgCBitmapRetained, kClipboardClipboard);
+  const auto confirm = [&]() {
+    stream->push(reply.written.substr(4));
+    return peer.parseMessage(reinterpret_cast<const uint8_t *>(reply.written.data()));
+  };
+  QVERIFY(confirm());
+  stream->written.clear();
+  for (int i = 0; i < 3; ++i)
+    peer.setClipboard(kClipboardClipboard, &image);
+  QVERIFY(stream->written.empty());
+
+  // A new local copy must push even if the bytes match.
+  peer.setClipboardDirty(kClipboardClipboard, true);
+  peer.setClipboard(kClipboardClipboard, &image);
+  QVERIFY(stream->written.starts_with("DCLP"));
+
+  auto *otherStream = new FakeStream;
+  ClientProxy1_6 other("other", otherStream, reinterpret_cast<Server *>(0x1), &events);
+  OptionsList legacy;
+  other.offerBitmapResume(legacy, wire);
+  otherStream->written.clear();
+  other.setClipboard(kClipboardClipboard, &image); // Legacy peer never confirms.
+  QVERIFY(otherStream->written.starts_with("DCLP"));
+
+  // A new grab invalidates a late confirmation for the previous bitmap.
+  OptionsList pending;
+  peer.offerBitmapResume(pending, wire);
+  peer.grabClipboard(kClipboardClipboard);
+  QVERIFY(confirm());
+  stream->written.clear();
+  peer.setClipboard(kClipboardClipboard, &image);
+  QVERIFY(stream->written.starts_with("DCLP"));
+}
+
+#ifdef Q_OS_WIN
+void ServerProxyTests::largeBitmapResume()
+{
+  // Exercise a real DIB handle without touching the user's system clipboard.
+  std::string dib(sizeof(BITMAPINFOHEADER) + 3060 * 3060 * 4, '\0');
+  auto *raw = reinterpret_cast<quint8 *>(dib.data());
+  qToLittleEndian<quint32>(sizeof(BITMAPINFOHEADER), raw);
+  qToLittleEndian<quint32>(3060, raw + 4);
+  qToLittleEndian<quint32>(3060, raw + 8);
+  qToLittleEndian<quint16>(1, raw + 12);
+  qToLittleEndian<quint16>(32, raw + 14);
+  auto serialize = [](const std::string &pixels) {
+    Clipboard image;
+    image.open(0);
+    image.empty();
+    image.add(IClipboard::Format::Bitmap, pixels);
+    image.close();
+    return image.marshall();
+  };
+  const auto wire = serialize(dib);
+  QCOMPARE(wire.size(), size_t(37454452));
+  const auto offer = deskflow::clipboard::bitmapOffer(wire);
+  MSWindowsClipboardBitmapConverter converter;
+  const auto handle = converter.fromIClipboard(dib);
+  QVERIFY(handle != nullptr);
+  auto retained = converter.toIClipboard(handle);
+  GlobalFree(handle);
+  QVERIFY(deskflow::clipboard::matchesBitmapOffer(offer, serialize(retained)));
+  retained.back() ^= 1;
+  QVERIFY(!deskflow::clipboard::matchesBitmapOffer(offer, serialize(retained)));
+}
+
+#endif
 
 void ServerProxyTests::latencyWindow()
 {

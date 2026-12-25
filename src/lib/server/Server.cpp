@@ -33,7 +33,7 @@
 #include "net/TCPSocket.h"
 #include "server/ClientListener.h"
 #include "server/ClientProxy.h"
-#include "server/ClientProxy1_5.h"
+#include "server/ClientProxy1_6.h"
 #include "server/ClientProxyUnknown.h"
 #include "server/PrimaryClient.h"
 
@@ -326,7 +326,7 @@ void Server::adoptClient(BaseClientProxy *client)
   }
 
   // send configuration options to client
-  sendOptions(client);
+  sendOptions(client, true);
 
   // activate screen saver on new client if active on the primary screen
   if (m_activeSaver != nullptr) {
@@ -1246,7 +1246,7 @@ void Server::stopRelativeMoves()
   }
 }
 
-void Server::sendOptions(BaseClientProxy *client) const
+void Server::sendOptions(BaseClientProxy *client, bool initial) const
 {
   OptionsList optionsList;
 
@@ -1290,6 +1290,12 @@ void Server::sendOptions(BaseClientProxy *client) const
     optionsList.push_back(1);
     optionsList.push_back(kOptionGameCapture);
     optionsList.push_back(1);
+  }
+  const auto &snapshot = m_clipboards[kClipboardClipboard].m_snapshot;
+  if (initial && m_enableClipboard && !m_fileClipboardActive && snapshot.bitmap &&
+      snapshot.shouldRestore(getName(client), false, getMaximumClipboardSizeBytes())) {
+    if (auto *peer = dynamic_cast<ClientProxy1_6 *>(client))
+      peer->offerBitmapResume(optionsList, snapshot.data);
   }
   // send the options
   client->resetOptions();

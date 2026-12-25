@@ -77,6 +77,10 @@ public:
   */
   virtual void leave() = 0;
 
+  //! Check for a bitmap without requesting data from another application.
+  //! Only DeskConnect-owned content may be read for a resume confirmation.
+  virtual bool hasClipboardBitmap(bool /*ownedOnly*/) const { return false; }
+
   //! Set clipboard
   /*!
   Set the contents of the system clipboard indicated by \c id.

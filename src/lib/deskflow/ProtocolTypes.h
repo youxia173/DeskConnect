@@ -425,6 +425,9 @@ extern const char *const kMsgCClipboard;
  */
 extern const char *const kMsgCClipboardAck;
 
+// Secondary confirms it retained the exact system bitmap offered in the initial DSOP.
+extern const char *const kMsgCBitmapRetained;
+
 /**
  * @brief Server computer / screen name (DeskConnect companion)
  *

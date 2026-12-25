@@ -22,11 +22,15 @@ public:
   ClientProxy1_6(const std::string &name, deskflow::IStream *adoptedStream, Server *server, IEventQueue *events);
   ~ClientProxy1_6() override;
 
+  void offerBitmapResume(OptionsList &options, const std::string &wire);
+  bool parseMessage(const uint8_t *code) override;
+  void grabClipboard(ClipboardID id) override;
   void setClipboard(ClipboardID id, const IClipboard *clipboard) override;
   bool recvClipboard() override;
   void cancelClipboardTransfer() override { m_clipboardSender.cancel(); }
 
 private:
+  bool m_bitmapOffered = false;
   IEventQueue *m_events;
   std::string m_clipboardDataCached;
   ClipboardChunkAssemblyState m_clipboardChunkState;

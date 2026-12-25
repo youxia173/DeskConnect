@@ -33,6 +33,7 @@ add_library(${lib_name} STATIC ${PLATFORM_CODE}
   Chunk.h
   ClientApp.cpp
   ClientApp.h
+  ClipboardResume.h
   ClipboardTypes.h
   Clipboard.cpp
   Clipboard.h

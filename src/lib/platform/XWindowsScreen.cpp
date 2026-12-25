@@ -698,6 +698,18 @@ void *XWindowsScreen::getEventTarget() const
   return const_cast<XWindowsScreen *>(this);
 }
 
+bool XWindowsScreen::hasClipboardBitmap(bool /*ownedOnly*/) const
+{
+  // Inspect only our own selection. An external X11 owner requires an asynchronous request.
+  const auto *clipboard = m_clipboard[kClipboardClipboard];
+  if (m_hasDelayedFilePaste || !clipboard || XGetSelectionOwner(m_display, clipboard->getSelection()) != m_window ||
+      !clipboard->open(0))
+    return false;
+  const bool bitmap = clipboard->has(IClipboard::Format::Bitmap);
+  clipboard->close();
+  return bitmap;
+}
+
 bool XWindowsScreen::getClipboard(ClipboardID id, IClipboard *clipboard) const
 {
   assert(clipboard != nullptr);

@@ -101,6 +101,7 @@ public:
   void prepareDelayedFilePaste(deskflow::PastePull pullFiles,
       std::function<std::vector<deskflow::FileOffer>()> listFiles) override;
   void clearDelayedFilePaste() override;
+  bool hasClipboardBitmap(bool ownedOnly) const override;
   void checkClipboards() override;
   //! Schedule an external read without delaying input dispatch.
   void pollExternalClipboard();

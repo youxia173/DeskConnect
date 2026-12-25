@@ -15,6 +15,7 @@
 #include "common/NetworkProtocol.h"
 #include "common/Settings.h"
 #include "deskflow/Clipboard.h"
+#include "deskflow/ClipboardResume.h"
 #include "deskflow/DeskflowException.h"
 #include "deskflow/IPlatformScreen.h"
 #include "deskflow/PacketStreamFilter.h"
@@ -394,6 +395,16 @@ void Client::setOptions(const OptionsList &options)
   if (m_enableClipboard && !m_maximumClipboardSize) {
     m_enableClipboard = false;
     LOG_INFO("clipboard sharing is disabled because the server set the maximum clipboard size to 0");
+  }
+
+  if (!m_ready && m_enableClipboard && deskflow::clipboard::hasBitmapOffer(options) &&
+      m_screen->getPlatformScreen()->hasClipboardBitmap(true)) {
+    Clipboard current;
+    if (m_screen->getClipboard(kClipboardClipboard, &current) &&
+        deskflow::clipboard::matchesBitmapOffer(options, current.marshall())) {
+      ProtocolUtil::writef(m_stream, kMsgCBitmapRetained, kClipboardClipboard);
+      LOG_INFO("retained matching clipboard bitmap on reconnect; requested no resend");
+    }
   }
 
   LOG_INFO("clipboard sharing configuration from server: enabled=%d limit=%zu KB", m_enableClipboard,

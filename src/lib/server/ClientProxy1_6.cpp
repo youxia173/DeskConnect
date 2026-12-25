@@ -8,10 +8,14 @@
 
 #include "base/Log.h"
 #include "deskflow/ClipboardChunk.h"
+#include "deskflow/ClipboardResume.h"
+#include "deskflow/ProtocolTypes.h"
 #include "deskflow/ProtocolUtil.h"
 #include "deskflow/StreamChunker.h"
 #include "io/IStream.h"
 #include "server/Server.h"
+
+#include <cstring>
 
 //
 // ClientProxy1_6
@@ -29,8 +33,41 @@ ClientProxy1_6::~ClientProxy1_6()
   m_clipboardSender.cancel();
 }
 
+void ClientProxy1_6::offerBitmapResume(OptionsList &options, const std::string &wire)
+{
+  const auto offer = deskflow::clipboard::bitmapOffer(wire);
+  options.insert(options.end(), offer.begin(), offer.end());
+  m_bitmapOffered = true;
+}
+
+bool ClientProxy1_6::parseMessage(const uint8_t *code)
+{
+  if (std::memcmp(code, kMsgCBitmapRetained, 4) != 0)
+    return ClientProxy1_5::parseMessage(code);
+  ClipboardID id;
+  if (getStream()->getSize() != 1 || !ProtocolUtil::readf(getStream(), kMsgCBitmapRetained + 4, &id) ||
+      id != kClipboardClipboard)
+    return false;
+  // A new copy or a screen entry can win the race with the handshake reply.
+  if (m_bitmapOffered) {
+    m_bitmapOffered = false;
+    setClipboardDirty(kClipboardClipboard, false);
+    LOG_INFO("client \"%s\" retained matching clipboard bitmap; skipping resend", getName().c_str());
+  }
+  return true;
+}
+
+void ClientProxy1_6::grabClipboard(ClipboardID id)
+{
+  if (id == kClipboardClipboard)
+    m_bitmapOffered = false;
+  ClientProxy1_5::grabClipboard(id);
+}
+
 void ClientProxy1_6::setClipboard(ClipboardID id, const IClipboard *clipboard)
 {
+  if (id == kClipboardClipboard)
+    m_bitmapOffered = false;
   // ignore if this clipboard is already clean
   if (m_clipboard[id].m_dirty) {
     // this clipboard is now clean

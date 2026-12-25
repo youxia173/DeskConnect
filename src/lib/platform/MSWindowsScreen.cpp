@@ -536,6 +536,11 @@ void *MSWindowsScreen::getEventTarget() const
   return const_cast<MSWindowsScreen *>(this);
 }
 
+bool MSWindowsScreen::hasClipboardBitmap(bool ownedOnly) const
+{
+  return (!ownedOnly || MSWindowsClipboard::isOwnedByDeskflow()) && IsClipboardFormatAvailable(CF_DIB);
+}
+
 bool MSWindowsScreen::getClipboard(ClipboardID id, IClipboard *dst) const
 {
   // Win32 exposes one clipboard. A PRIMARY read would duplicate CF_DIB.

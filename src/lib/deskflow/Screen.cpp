@@ -442,9 +442,11 @@ void Screen::enablePrimary()
 
 void Screen::enableSecondary()
 {
-  // assume primary has all clipboards
+  // Do not empty a usable image just because the transport reconnected.
+  // Explicit grabs and new clipboard data still replace it normally.
   for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
-    grabClipboard(id);
+    if (id != kClipboardClipboard || !m_screen->hasClipboardBitmap(false))
+      grabClipboard(id);
   }
 }
 

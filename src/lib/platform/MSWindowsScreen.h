@@ -125,6 +125,7 @@ public:
       std::function<std::vector<deskflow::FileOffer>()> listFiles) override;
   void clearDelayedFilePaste() override;
   //! Report a lost Windows clipboard notification once on CLIPBOARD.
+  bool hasClipboardBitmap(bool ownedOnly) const override;
   void checkClipboards() override;
   void openScreensaver(bool notify) override;
   void closeScreensaver() override;
