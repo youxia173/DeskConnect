@@ -67,21 +67,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cpack --config build-release/CPackConfig.cmake -C Release -G 'WIX;7Z;ZIP' -B dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Verify portable ZIP contents
+      - name: Verify MSI, ZIP and 7Z contents including Qt OpenSSL
         shell: pwsh
-        run: |
-          $packages = @(Get-ChildItem dist -Filter '*-portable.zip')
-          if ($packages.Count -eq 0) { throw 'Portable ZIP was not generated' }
-          foreach ($package in $packages) {
-            $archive = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
-            try {
-              $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-              foreach ($required in @('DeskConnect.exe', 'deskconnect-core.exe', 'deskconnect-rtc.exe', 'deskconnect-rtc-NOTICES.txt', 'Qt6Core.dll', 'Qt6Bluetooth.dll', 'avcodec-62.dll', 'avutil-60.dll', 'swscale-9.dll', 'swresample-6.dll', 'platforms/qwindows.dll', 'settings/DeskConnect.conf')) {
-                $pattern = '(^|/)' + [regex]::Escape($required) + '$'
-                if (-not ($entries -match $pattern)) { throw "Portable ZIP missing $required" }
-              }
-            } finally { $archive.Dispose() }
-          }
+        run: ./deploy/windows/verify-packages.ps1 -Directory dist
       - uses: actions/upload-artifact@v4
         with:
           name: windows

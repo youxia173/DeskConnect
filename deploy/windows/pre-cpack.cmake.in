@@ -1,6 +1,15 @@
 # SPDX-FileCopyrightText: (C) 2025 Chris Rizzitello <sithlord48@gmail.com>
 # SPDX-License-Identifier: MIT
 
+# Check the staging tree for each WiX, ZIP and 7Z package.
+if(NOT CPACK_BUILD_CONFIG STREQUAL "Debug")
+  foreach(required IN ITEMS qt.conf plugins/tls/qopensslbackend.dll libcrypto-3-x64.dll libssl-3-x64.dll)
+    if(NOT EXISTS "${CPACK_TEMPORARY_INSTALL_DIRECTORY}/${required}")
+      message(FATAL_ERROR "Windows package missing ${required}. Qt TLS requires the OpenSSL plugin and OpenSSL 3 DLLs (DC_QT_OPENSSL_DIR).")
+    endif()
+  endforeach()
+endif()
+
 if(CPACK_GENERATOR MATCHES 7Z|ZIP)
   string(REPLACE " " "*" _TEMP_LIST "@CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS@")
   set(${PORTABLE_LIBS} "")

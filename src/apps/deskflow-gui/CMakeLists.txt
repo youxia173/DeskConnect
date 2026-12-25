@@ -81,7 +81,10 @@ if(WIN32)
 
   add_custom_command(
     TARGET ${target} POST_BUILD
+    # Qt loads its TLS backend dynamically. Linking the core against OpenSSL
+    # alone does not make windeployqt include the Qt OpenSSL plugin.
     COMMAND ${DEPLOYQT}
+      --force-openssl
       --no-compiler-runtime
       --no-system-d3d-compiler
       --no-opengl-sw
@@ -89,13 +92,13 @@ if(WIN32)
       --dir "${QT_DEPENDS_DIR}"
       --plugindir "${QT_DEPENDS_DIR}/plugins"
       $<TARGET_FILE:${target}>
-    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-      ${QT_DEPENDS_DIR}
-      $<TARGET_FILE_DIR:${target}>
-    # windeployqt --plugindir plugins/ needs qt.conf or SVG/tray icons stay blank
+    # Use the same plugin search path in the build tree and all packages.
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "${CMAKE_SOURCE_DIR}/deploy/windows/qt.conf"
-      "$<TARGET_FILE_DIR:${target}>/qt.conf"
+      "${QT_DEPENDS_DIR}/qt.conf"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+      "${QT_DEPENDS_DIR}"
+      "$<TARGET_FILE_DIR:${target}>"
     # Local help (View Help) next to the exe for portable / dev runs
     COMMAND ${CMAKE_COMMAND} -E make_directory
       "$<TARGET_FILE_DIR:${target}>/docs"
@@ -106,6 +109,17 @@ if(WIN32)
       "${CMAKE_SOURCE_DIR}/docs/Security.md"
       "$<TARGET_FILE_DIR:${target}>/docs"
   )
+
+  # Qt 6.8 uses OpenSSL 3 even when the core is linked against OpenSSL 4.
+  # With the release vcpkg toolchain the core already supplies these DLLs.
+  set(DC_QT_OPENSSL_DIR "" CACHE PATH "OpenSSL 3 runtime directory for Windows Qt when the core uses a different ABI")
+  if(DC_QT_OPENSSL_DIR)
+    install(FILES
+      "${DC_QT_OPENSSL_DIR}/libcrypto-3-x64.dll"
+      "${DC_QT_OPENSSL_DIR}/libssl-3-x64.dll"
+      DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    )
+  endif()
 
   install(
     DIRECTORY ${QT_DEPENDS_DIR}/
